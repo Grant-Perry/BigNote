@@ -2,18 +2,227 @@
 //  BigNoteTests.swift
 //  BigNoteTests
 //
-//  Created by Gp. on 12/1/26.
-//
 
+import Foundation
 import Testing
 @testable import BigNote
 
 struct BigNoteTests {
-
-    @Test func example() async throws {
-        // Write your test here and use APIs like `#expect(...)` to check expected conditions.
-        // Swift Testing Documentation
-        // https://developer.apple.com/documentation/testing
+    /// Synthesizes a realistic harmonic piano-like signal (fundamental + 2nd/3rd/4th overtones)
+    /// to test chord recognition against real-world 3rd-harmonic bleed (e.g., G's 3rd harmonic = D).
+    private func synthesizePianoChord(midiNotes: [Int], sampleRate: Double = 48_000, count: Int = 6144) -> [Float] {
+        var samples = Array(repeating: Float(0), count: count)
+        for midi in midiNotes {
+            let f = 440.0 * pow(2.0, Double(midi - 69) / 12.0)
+            for i in 0..<count {
+                let t = Double(i) / sampleRate
+                let tone = sin(2.0 * .pi * f * t)
+                    + 0.45 * sin(2.0 * .pi * f * 2.0 * t)
+                    + 0.28 * sin(2.0 * .pi * f * 3.0 * t) // 3rd harmonic (a 12th above!)
+                    + 0.12 * sin(2.0 * .pi * f * 4.0 * t)
+                samples[i] += Float(tone) * 0.15
+            }
+        }
+        return samples
     }
 
+    @Test func chordParsingAndTransposition() {
+        let parsed = ChordSymbol.parse("Cmaj7/G")
+        #expect(parsed != nil)
+        #expect(parsed?.root == .c)
+        #expect(parsed?.quality == .major7)
+        #expect(parsed?.bass == .g)
+
+        let transposed = parsed?.transposed(by: 2)
+        #expect(transposed?.displayName() == "Dmaj7/A")
+    }
+
+    @Test func voicingSolverGeneratesPlayableShapesAcrossInstruments() {
+        let chord = ChordSymbol(root: .g, quality: .major, bass: nil)
+        for instrument in InstrumentType.allCases where instrument.isFretted {
+            let voicings = ChordVoicingSolver.frettedVoicings(for: chord, tuning: instrument.defaultTuning)
+            #expect(!voicings.isEmpty, "Expected voicings for \(instrument.displayName)")
+        }
+
+        let pianoVoicings = ChordVoicingSolver.pianoVoicings(for: chord)
+        #expect(pianoVoicings.count >= 3)
+    }
+
+    @Test func smartCapoPrefersCapoForAbProgression() {
+        let abSong = [
+            ChordSymbol(root: .gSharp, quality: .major, bass: nil),
+            ChordSymbol(root: .dSharp, quality: .major, bass: nil),
+            ChordSymbol(root: .f, quality: .minor, bass: nil),
+            ChordSymbol(root: .cSharp, quality: .major, bass: nil)
+        ]
+        let rec = SmartCapoSolver.recommend(for: abSong, tuning: .guitarStandard)
+        #expect(rec.capoFret == 1)
+    }
+
+    @Test func cMajorWithRichPianoHarmonicsNeverMisidentifiesAsC9() {
+        // Root position C-E-G with realistic piano overtones (G's 3rd harmonic hits D!).
+        let rootPos = synthesizePianoChord(midiNotes: [48, 60, 64, 67]) // C3, C4, E4, G4
+        let frameRoot = ChromaAnalyzer.analyzeFrame(samples: rootPos, sampleRate: 48_000, fftSize: 8192)
+        let estRoot = ChromaAnalyzer.matchChord(frame: frameRoot, extendedVocabulary: true)
+        #expect(estRoot.symbol?.root == .c)
+        #expect(estRoot.symbol?.quality == .major)
+        #expect(estRoot.bassPitchClass == .c)
+
+        // 1st inversion C/E (E in left hand!).
+        let firstInv = synthesizePianoChord(midiNotes: [52, 60, 64, 67]) // E3, C4, E4, G4
+        let frame1 = ChromaAnalyzer.analyzeFrame(samples: firstInv, sampleRate: 48_000, fftSize: 8192)
+        let est1 = ChromaAnalyzer.matchChord(frame: frame1, extendedVocabulary: true)
+        #expect(est1.symbol?.root == .c)
+        #expect(est1.symbol?.quality == .major)
+        #expect(est1.symbol?.bass == .e)
+
+        // 2nd inversion C/G (G in left hand!).
+        let secondInv = synthesizePianoChord(midiNotes: [43, 60, 64, 67]) // G2, C4, E4, G4
+        let frame2 = ChromaAnalyzer.analyzeFrame(samples: secondInv, sampleRate: 48_000, fftSize: 8192)
+        let est2 = ChromaAnalyzer.matchChord(frame: frame2, extendedVocabulary: true)
+        #expect(est2.symbol?.root == .c)
+        #expect(est2.symbol?.quality == .major)
+        #expect(est2.symbol?.bass == .g)
+    }
+
+    @Test func detectsBb9OverFSlashChordWithLeftHandBass() {
+        // F2 (41) in Left Hand + Bb3 (58), D4 (62), Ab4 (68), C5 (72) in Right Hand = Bb9/F!
+        let samples = synthesizePianoChord(midiNotes: [41, 58, 62, 68, 72])
+        let frame = ChromaAnalyzer.analyzeFrame(samples: samples, sampleRate: 48_000, fftSize: 8192)
+        let est = ChromaAnalyzer.matchChord(frame: frame, extendedVocabulary: true)
+        #expect(est.symbol?.root == .aSharp) // Bb
+        #expect(est.symbol?.quality == .dominant9)
+        #expect(est.symbol?.bass == .f)
+        #expect(est.symbol?.displayName(preferFlats: true) == "Bb9/F")
+    }
+
+    @Test func gMajor7NeverMisidentifiesAsPowerChordB5OverG() {
+        // G2 (43) in Left Hand + B3 (59), D4 (62), F#4 (66) in Right Hand = Gmaj7!
+        let samples = synthesizePianoChord(midiNotes: [43, 59, 62, 66])
+        let frame = ChromaAnalyzer.analyzeFrame(samples: samples, sampleRate: 48_000, fftSize: 8192)
+        let est = ChromaAnalyzer.matchChord(frame: frame, extendedVocabulary: true)
+        #expect(est.symbol?.root == .g)
+        #expect(est.symbol?.quality == .major7)
+        #expect(est.bassPitchClass == .g)
+    }
+
+    @Test func chromaAnalyzerDetectsSynthesizedAMinorChord() {
+        let samples = synthesizePianoChord(midiNotes: [45, 57, 60, 64]) // A2, A3, C4, E4
+        let frame = ChromaAnalyzer.analyzeFrame(samples: samples, sampleRate: 48_000, fftSize: 8192)
+        let estimate = ChromaAnalyzer.matchChord(frame: frame, extendedVocabulary: true)
+        #expect(estimate.symbol?.root == .a)
+        #expect(estimate.symbol?.quality == .minor)
+    }
+
+    @Test func instrumentPreferencesDefaultsToPianoOnlyAndKeepsAtLeastOne() {
+        let initial = InstrumentPreferences.enabledInstruments(from: InstrumentPreferences.defaultRawValue)
+        #expect(initial == [.piano])
+
+        // Cannot disable the last remaining instrument.
+        let stillPiano = InstrumentPreferences.toggled(.piano, in: InstrumentPreferences.defaultRawValue)
+        #expect(InstrumentPreferences.enabledInstruments(from: stillPiano) == [.piano])
+
+        // Toggling Guitar on adds it cleanly alongside Piano.
+        let withGuitar = InstrumentPreferences.toggled(.guitar, in: stillPiano)
+        #expect(InstrumentPreferences.enabledInstruments(from: withGuitar) == [.guitar, .piano])
+
+        // Now Piano can be toggled off, leaving Guitar.
+        let guitarOnly = InstrumentPreferences.toggled(.piano, in: withGuitar)
+        #expect(InstrumentPreferences.enabledInstruments(from: guitarOnly) == [.guitar])
+    }
+
+    @Test func midiWriterProducesValidSMFHeader() {
+        let notes = [
+            ExtractedMidiNote(midiPitch: 60, startTime: 0.0, duration: 0.5, velocity: 90),
+            ExtractedMidiNote(midiPitch: 64, startTime: 0.0, duration: 0.5, velocity: 90),
+            ExtractedMidiNote(midiPitch: 67, startTime: 0.0, duration: 0.5, velocity: 90)
+        ]
+        let data = MidiFileWriter.makeMidiData(notes: notes, bpm: 120, trackName: "Test")
+        #expect(data.prefix(4) == Data([0x4D, 0x54, 0x68, 0x64])) // "MThd"
+        #expect(data.count > 40)
+    }
+
+    @Test func midiWriterAndParserRoundTripPreservesNotesAndTempo() throws {
+        let notes = [
+            ExtractedMidiNote(midiPitch: 48, startTime: 0.0, duration: 1.0, velocity: 82),
+            ExtractedMidiNote(midiPitch: 60, startTime: 0.0, duration: 0.5, velocity: 95),
+            ExtractedMidiNote(midiPitch: 64, startTime: 0.5, duration: 0.5, velocity: 92),
+            ExtractedMidiNote(midiPitch: 67, startTime: 1.0, duration: 1.0, velocity: 96)
+        ]
+        let data = MidiFileWriter.makeMidiData(notes: notes, bpm: 120, trackName: "RoundTrip")
+        let parsed = try MidiFileParser.parse(data: data, fallbackTitle: "Fallback")
+        #expect(parsed.title == "RoundTrip")
+        #expect(abs(parsed.bpm - 120.0) < 1.0)
+        #expect(parsed.tracks.count == 1)
+        #expect(parsed.tracks[0].notes.count == 4)
+        #expect(parsed.tracks[0].minPitch == 48)
+        #expect(parsed.tracks[0].maxPitch == 67)
+    }
+
+    @Test func musicXMLWriterAndParserRoundTripTwoHandScore() throws {
+        let bach = PianoScoreLibrary.catalog[0]
+        let score = ScoreQuantizer.buildScore(
+            title: bach.title,
+            artist: bach.composer,
+            bpm: bach.bpm,
+            timeSignatureNumerator: bach.timeSignatureNumerator,
+            timeSignatureDenominator: bach.timeSignatureDenominator,
+            keyRoot: bach.keyRoot,
+            keyIsMinor: bach.keyIsMinor,
+            transposeSemitones: 0,
+            duration: bach.duration,
+            midiNotes: bach.notes,
+            chords: []
+        )
+        #expect(score.measures.count >= 8)
+        #expect(score.playableNotes.contains { $0.hand == .left })
+        #expect(score.playableNotes.contains { $0.hand == .right })
+
+        let xmlData = MusicXMLWriter.makeMusicXMLData(for: score)
+        let reparsed = try MusicXMLParser.parse(data: xmlData, fallbackTitle: "Fallback")
+        #expect(reparsed.title == bach.title)
+        #expect(reparsed.timeSignatureNumerator == 4)
+        #expect(reparsed.timeSignatureDenominator == 4)
+        #expect(!reparsed.notes.isEmpty)
+        #expect(reparsed.notes.contains { $0.handRaw == PianoHand.left.rawValue })
+        #expect(reparsed.notes.contains { $0.handRaw == PianoHand.right.rawValue })
+    }
+
+    @Test func romanNumeralAndNotationStylesMatchMusicTheory() {
+        // C major key: G7 -> V7, Dm7 -> ii7, C/E -> I⁶
+        let g7 = ChordSymbol(root: .g, quality: .dominant7, bass: nil)
+        #expect(RomanNumeralAnalyzer.numeral(for: g7, keyRoot: .c, isMinor: false) == "V7")
+
+        let dm7 = ChordSymbol(root: .d, quality: .minor7, bass: nil)
+        #expect(RomanNumeralAnalyzer.numeral(for: dm7, keyRoot: .c, isMinor: false) == "ii7")
+
+        let cFirstInv = ChordSymbol(root: .c, quality: .major, bass: .e)
+        #expect(RomanNumeralAnalyzer.numeral(for: cFirstInv, keyRoot: .c, isMinor: false) == "I⁶")
+
+        // German & Solfege naming
+        #expect(NoteNamingStyle.german.pitchClassName(.b) == "H")
+        #expect(NoteNamingStyle.german.pitchClassName(.aSharp, preferFlats: true) == "B")
+        #expect(NoteNamingStyle.solfege.pitchClassName(.c) == "Do")
+        #expect(NoteNamingStyle.solfege.pitchClassName(.g) == "Sol")
+    }
+
+    @Test func pianoScorePDFRendererProducesValidPDF() {
+        let satie = PianoScoreLibrary.catalog[1]
+        let score = ScoreQuantizer.buildScore(
+            title: satie.title,
+            artist: satie.composer,
+            bpm: satie.bpm,
+            timeSignatureNumerator: satie.timeSignatureNumerator,
+            timeSignatureDenominator: satie.timeSignatureDenominator,
+            keyRoot: satie.keyRoot,
+            keyIsMinor: satie.keyIsMinor,
+            transposeSemitones: 0,
+            duration: satie.duration,
+            midiNotes: satie.notes,
+            chords: []
+        )
+        let pdfData = PianoScorePDFRenderer.renderPDF(score: score, showChords: true, showRomanNumerals: true)
+        #expect(pdfData.prefix(4) == Data("%PDF".utf8))
+        #expect(pdfData.count > 1000)
+    }
 }
