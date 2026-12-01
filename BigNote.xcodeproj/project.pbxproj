@@ -1,0 +1,554 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 110;
+	objects = {
+
+/* Begin PBXContainerItemProxy section */
+		9B8C579F30BF754B004E288A /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 9B8C578730BF754A004E288A /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 9B8C578E30BF754A004E288A;
+			remoteInfo = BigNote;
+		};
+		9B8C57A930BF754B004E288A /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 9B8C578730BF754A004E288A /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 9B8C578E30BF754A004E288A;
+			remoteInfo = BigNote;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		9B8C578F30BF754A004E288A /* BigNote.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = BigNote.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		9B8C579E30BF754B004E288A /* BigNoteTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = BigNoteTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		9B8C57A830BF754B004E288A /* BigNoteUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = BigNoteUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFileSystemSynchronizedRootGroup section */
+		9B8C579130BF754A004E288A /* BigNote */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = BigNote;
+			sourceTree = "<group>";
+		};
+		9B8C57A130BF754B004E288A /* BigNoteTests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = BigNoteTests;
+			sourceTree = "<group>";
+		};
+		9B8C57AB30BF754B004E288A /* BigNoteUITests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = BigNoteUITests;
+			sourceTree = "<group>";
+		};
+/* End PBXFileSystemSynchronizedRootGroup section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		9B8C578C30BF754A004E288A /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			files = (
+			);
+		};
+		9B8C579B30BF754B004E288A /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			files = (
+			);
+		};
+		9B8C57A530BF754B004E288A /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			files = (
+			);
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		9B8C578630BF754A004E288A = {
+			isa = PBXGroup;
+			children = (
+				9B8C579130BF754A004E288A /* BigNote */,
+				9B8C57A130BF754B004E288A /* BigNoteTests */,
+				9B8C57AB30BF754B004E288A /* BigNoteUITests */,
+				9B8C579030BF754A004E288A /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		9B8C579030BF754A004E288A /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				9B8C578F30BF754A004E288A /* BigNote.app */,
+				9B8C579E30BF754B004E288A /* BigNoteTests.xctest */,
+				9B8C57A830BF754B004E288A /* BigNoteUITests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		9B8C578E30BF754A004E288A /* BigNote */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 9B8C57B030BF754B004E288A /* Build configuration list for PBXNativeTarget "BigNote" */;
+			buildPhases = (
+				9B8C578B30BF754A004E288A /* Sources */,
+				9B8C578C30BF754A004E288A /* Frameworks */,
+				9B8C578D30BF754A004E288A /* Resources */,
+			);
+			buildRules = (
+			);
+			fileSystemSynchronizedGroups = (
+				9B8C579130BF754A004E288A /* BigNote */,
+			);
+			name = BigNote;
+			productName = BigNote;
+			productReference = 9B8C578F30BF754A004E288A /* BigNote.app */;
+			productType = "com.apple.product-type.application";
+		};
+		9B8C579D30BF754B004E288A /* BigNoteTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 9B8C57B330BF754B004E288A /* Build configuration list for PBXNativeTarget "BigNoteTests" */;
+			buildPhases = (
+				9B8C579A30BF754B004E288A /* Sources */,
+				9B8C579B30BF754B004E288A /* Frameworks */,
+				9B8C579C30BF754B004E288A /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				9B8C57A030BF754B004E288A /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				9B8C57A130BF754B004E288A /* BigNoteTests */,
+			);
+			name = BigNoteTests;
+			productName = BigNoteTests;
+			productReference = 9B8C579E30BF754B004E288A /* BigNoteTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+		9B8C57A730BF754B004E288A /* BigNoteUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 9B8C57B630BF754B004E288A /* Build configuration list for PBXNativeTarget "BigNoteUITests" */;
+			buildPhases = (
+				9B8C57A430BF754B004E288A /* Sources */,
+				9B8C57A530BF754B004E288A /* Frameworks */,
+				9B8C57A630BF754B004E288A /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				9B8C57AA30BF754B004E288A /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				9B8C57AB30BF754B004E288A /* BigNoteUITests */,
+			);
+			name = BigNoteUITests;
+			productName = BigNoteUITests;
+			productReference = 9B8C57A830BF754B004E288A /* BigNoteUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		9B8C578730BF754A004E288A /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 2700;
+				LastUpgradeCheck = 2700;
+				TargetAttributes = {
+					9B8C578E30BF754A004E288A = {
+						CreatedOnToolsVersion = 27.0;
+					};
+					9B8C579D30BF754B004E288A = {
+						CreatedOnToolsVersion = 27.0;
+						TestTargetID = 9B8C578E30BF754A004E288A;
+					};
+					9B8C57A730BF754B004E288A = {
+						CreatedOnToolsVersion = 27.0;
+						TestTargetID = 9B8C578E30BF754A004E288A;
+					};
+				};
+			};
+			buildConfigurationList = 9B8C578A30BF754A004E288A /* Build configuration list for PBXProject "BigNote" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = 9B8C578630BF754A004E288A;
+			minimizedProjectReferenceProxies = 1;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 9B8C579030BF754A004E288A /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				9B8C578E30BF754A004E288A /* BigNote */,
+				9B8C579D30BF754B004E288A /* BigNoteTests */,
+				9B8C57A730BF754B004E288A /* BigNoteUITests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		9B8C578D30BF754A004E288A /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			files = (
+			);
+		};
+		9B8C579C30BF754B004E288A /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			files = (
+			);
+		};
+		9B8C57A630BF754B004E288A /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			files = (
+			);
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		9B8C578B30BF754A004E288A /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			files = (
+			);
+		};
+		9B8C579A30BF754B004E288A /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			files = (
+			);
+		};
+		9B8C57A430BF754B004E288A /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			files = (
+			);
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		9B8C57A030BF754B004E288A /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 9B8C578E30BF754A004E288A /* BigNote */;
+			targetProxy = 9B8C579F30BF754B004E288A /* PBXContainerItemProxy */;
+		};
+		9B8C57AA30BF754B004E288A /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 9B8C578E30BF754A004E288A /* BigNote */;
+			targetProxy = 9B8C57A930BF754B004E288A /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		9B8C57AE30BF754B004E288A /* Debug configuration for PBXProject "BigNote" */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				DEVELOPMENT_TEAM = KP3ZH5K2SY;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"DEBUG=1",
+					"$(inherited)",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 27.0;
+				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
+		9B8C57AF30BF754B004E288A /* Release configuration for PBXProject "BigNote" */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				DEVELOPMENT_TEAM = KP3ZH5K2SY;
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 27.0;
+				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		9B8C57B130BF754B004E288A /* Debug configuration for PBXNativeTarget "BigNote" */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = KP3ZH5K2SY;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.grantperry.BigNote;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		9B8C57B230BF754B004E288A /* Release configuration for PBXNativeTarget "BigNote" */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = KP3ZH5K2SY;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.grantperry.BigNote;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		9B8C57B430BF754B004E288A /* Debug configuration for PBXNativeTarget "BigNoteTests" */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = KP3ZH5K2SY;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 27.0;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.grantperry.BigNoteTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				STRING_CATALOG_GENERATE_SYMBOLS = NO;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/BigNote.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/BigNote";
+			};
+			name = Debug;
+		};
+		9B8C57B530BF754B004E288A /* Release configuration for PBXNativeTarget "BigNoteTests" */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = KP3ZH5K2SY;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 27.0;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.grantperry.BigNoteTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				STRING_CATALOG_GENERATE_SYMBOLS = NO;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/BigNote.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/BigNote";
+			};
+			name = Release;
+		};
+		9B8C57B730BF754B004E288A /* Debug configuration for PBXNativeTarget "BigNoteUITests" */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = KP3ZH5K2SY;
+				GENERATE_INFOPLIST_FILE = YES;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.grantperry.BigNoteUITests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				STRING_CATALOG_GENERATE_SYMBOLS = NO;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = BigNote;
+			};
+			name = Debug;
+		};
+		9B8C57B830BF754B004E288A /* Release configuration for PBXNativeTarget "BigNoteUITests" */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = KP3ZH5K2SY;
+				GENERATE_INFOPLIST_FILE = YES;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.grantperry.BigNoteUITests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				STRING_CATALOG_GENERATE_SYMBOLS = NO;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = BigNote;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		9B8C578A30BF754A004E288A /* Build configuration list for PBXProject "BigNote" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				9B8C57AE30BF754B004E288A /* Debug configuration for PBXProject "BigNote" */,
+				9B8C57AF30BF754B004E288A /* Release configuration for PBXProject "BigNote" */,
+			);
+			defaultConfigurationName = Release;
+		};
+		9B8C57B030BF754B004E288A /* Build configuration list for PBXNativeTarget "BigNote" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				9B8C57B130BF754B004E288A /* Debug configuration for PBXNativeTarget "BigNote" */,
+				9B8C57B230BF754B004E288A /* Release configuration for PBXNativeTarget "BigNote" */,
+			);
+			defaultConfigurationName = Release;
+		};
+		9B8C57B330BF754B004E288A /* Build configuration list for PBXNativeTarget "BigNoteTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				9B8C57B430BF754B004E288A /* Debug configuration for PBXNativeTarget "BigNoteTests" */,
+				9B8C57B530BF754B004E288A /* Release configuration for PBXNativeTarget "BigNoteTests" */,
+			);
+			defaultConfigurationName = Release;
+		};
+		9B8C57B630BF754B004E288A /* Build configuration list for PBXNativeTarget "BigNoteUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				9B8C57B730BF754B004E288A /* Debug configuration for PBXNativeTarget "BigNoteUITests" */,
+				9B8C57B830BF754B004E288A /* Release configuration for PBXNativeTarget "BigNoteUITests" */,
+			);
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 9B8C578730BF754A004E288A /* Project object */;
+	validationLevel = 1;
+}
