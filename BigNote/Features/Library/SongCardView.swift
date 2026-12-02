@@ -7,6 +7,10 @@ import SwiftUI
 
 struct SongCardView: View {
     let song: Song
+    var isManaging: Bool = false
+    var isSelected: Bool = false
+    var onOpen: () -> Void
+    var onToggleSelect: () -> Void
     var onToggleFavorite: () -> Void
     var onDelete: () -> Void
 
@@ -23,12 +27,42 @@ struct SongCardView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        ZStack(alignment: .top) {
+            Button {
+                if isManaging {
+                    onToggleSelect()
+                } else {
+                    onOpen()
+                }
+            } label: {
+                cardBody
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(song.title) by \(song.artist)")
+            .accessibilityHint(isManaging ? (isSelected ? "Selected for removal" : "Tap to select") : "Opens song player")
+
+            // Sibling overlay controls so corner buttons never nest inside the card Button.
+            topControlsOverlay
+                .padding(.top, 16)
+                .padding(.horizontal, 16)
+        }
+        .contextMenu {
+            Button(song.isFavorite ? "Unfavorite" : "Favorite", systemImage: song.isFavorite ? "heart.slash" : "heart") {
+                onToggleFavorite()
+            }
+            Button("Remove Recording", systemImage: "trash", role: .destructive) {
+                onDelete()
+            }
+        }
+    }
+
+    private var cardBody: some View {
+        VStack(alignment: .leading, spacing: 9) {
             // Sculptural gradient + mini-waveform art header.
             ZStack(alignment: .topLeading) {
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
                     .fill(BigNotePalette.songCardGradient(seed: song.colorSeed))
-                    .frame(height: 86)
+                    .frame(height: 82)
 
                 // Mini waveform silhouette.
                 Canvas { ctx, size in
@@ -36,36 +70,15 @@ struct SongCardView: View {
                     let step = size.width / CGFloat(max(1, bars.count))
                     let midY = size.height * 0.68
                     for i in 0..<bars.count {
-                        let h = max(4, CGFloat(bars[i]) * 34)
+                        let h = max(4, CGFloat(bars[i]) * 32)
                         let rect = CGRect(x: CGFloat(i) * step + 1, y: midY - h / 2, width: max(2, step * 0.55), height: h)
                         ctx.fill(Path(roundedRect: rect, cornerRadius: 1.5), with: .color(Color.white.opacity(0.32)))
                     }
                 }
-                .frame(height: 86)
-
-                HStack {
-                    Image(systemName: song.sourceType.systemImage)
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(.white)
-                        .padding(6)
-                        .background(Circle().fill(Color.black.opacity(0.35)))
-
-                    Spacer()
-
-                    Button(action: onToggleFavorite) {
-                        Image(systemName: song.isFavorite ? "heart.fill" : "heart")
-                            .font(.caption.weight(.bold))
-                            .foregroundStyle(song.isFavorite ? Color.bigNoteCoral : .white.opacity(0.85))
-                            .padding(6)
-                            .background(Circle().fill(Color.black.opacity(0.35)))
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(song.isFavorite ? "Remove from Favorites" : "Add to Favorites")
-                }
-                .padding(8)
+                .frame(height: 82)
             }
 
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 2) {
                 Text(song.title)
                     .font(.subheadline.weight(.bold))
                     .foregroundStyle(.white)
@@ -78,7 +91,7 @@ struct SongCardView: View {
             }
 
             // Key & BPM metric badges.
-            HStack(spacing: 6) {
+            HStack(spacing: 5) {
                 Text(song.keyDisplayString.replacingOccurrences(of: " Major", with: ""))
                     .font(.caption2.weight(.heavy))
                     .foregroundStyle(accent)
@@ -92,6 +105,7 @@ struct SongCardView: View {
                     .padding(.horizontal, 7)
                     .padding(.vertical, 3)
                     .shadedGlass(cornerRadius: 7, accent: .bigNoteGold)
+                    .lineLimit(1)
             }
 
             // Top chord chips.
@@ -109,13 +123,89 @@ struct SongCardView: View {
                 }
             }
         }
-        .glassCard(accent: accent, cornerRadius: 22, padding: 12)
-        .contextMenu {
-            Button(song.isFavorite ? "Unfavorite" : "Favorite", systemImage: song.isFavorite ? "heart.slash" : "heart") {
-                onToggleFavorite()
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .shadedGlass(
+            cornerRadius: 20,
+            isFocused: isManaging && isSelected,
+            accent: isSelected ? .bigNoteCoral : accent
+        )
+    }
+
+    private var topControlsOverlay: some View {
+        HStack(spacing: 5) {
+            if isManaging {
+                Button(action: onToggleSelect) {
+                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(isSelected ? Color.bigNoteCoral : .white.opacity(0.85))
+                        .frame(width: 28, height: 28)
+                        .background(Circle().fill(Color.black.opacity(0.55)))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(isSelected ? "Deselect \(song.title)" : "Select \(song.title)")
+            } else {
+                HStack(spacing: 4) {
+                    Image(systemName: song.sourceType.systemImage)
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 24, height: 24)
+                        .background(Circle().fill(Color.black.opacity(0.4)))
+
+                    if song.sourceType == .studioDemo {
+                        Text("DEMO")
+                            .font(.system(size: 8.5, weight: .heavy))
+                            .foregroundStyle(Color.bigNoteObsidian)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 2.5)
+                            .background(Capsule().fill(Color.bigNoteGold))
+                    }
+                }
             }
-            Button("Delete Song", systemImage: "trash", role: .destructive) {
-                onDelete()
+
+            Spacer(minLength: 4)
+
+            if isManaging {
+                Button(action: onDelete) {
+                    Image(systemName: "trash.fill")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 28, height: 28)
+                        .background(Circle().fill(Color.bigNoteCoral))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Remove \(song.title)")
+            } else {
+                HStack(spacing: 4) {
+                    Button(action: onToggleFavorite) {
+                        Image(systemName: song.isFavorite ? "heart.fill" : "heart")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(song.isFavorite ? Color.bigNoteCoral : .white.opacity(0.88))
+                            .frame(width: 26, height: 26)
+                            .background(Circle().fill(Color.black.opacity(0.4)))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(song.isFavorite ? "Remove from Favorites" : "Add to Favorites")
+
+                    Menu {
+                        Button(
+                            song.isFavorite ? "Unfavorite" : "Favorite",
+                            systemImage: song.isFavorite ? "heart.slash" : "heart"
+                        ) {
+                            onToggleFavorite()
+                        }
+                        Button("Remove Recording", systemImage: "trash", role: .destructive) {
+                            onDelete()
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(.white.opacity(0.88))
+                            .frame(width: 26, height: 26)
+                            .background(Circle().fill(Color.black.opacity(0.4)))
+                    }
+                    .accessibilityLabel("More actions for \(song.title)")
+                }
             }
         }
     }

@@ -22,7 +22,9 @@ struct LibraryView: View {
     @Environment(\.modelContext) private var modelContext
     @Query(sort: \Song.createdAt, order: .reverse) private var songs: [Song]
     @AppStorage("bignote.extendedChords") private var extendedChords = true
-    @AppStorage("bignote.seededDemos") private var seededDemos = false
+    @AppStorage(DemoTrackManager.showDemosKey) private var showStudioDemos = false
+    @AppStorage(DemoTrackManager.seededDemosKey) private var seededDemos = false
+    @AppStorage("bignote.library.recordingsExpanded") private var isRecordingsExpanded = true
 
     @Binding var selectedSong: Song?
     @Binding var preferredInitialDeckTab: StudioDeckTab
@@ -30,6 +32,10 @@ struct LibraryView: View {
 
     @State private var searchText = ""
     @State private var activeFilter: LibraryFilter = .all
+    @State private var isManagingRecordings = false
+    @State private var selectedSongIDs: Set<UUID> = []
+    @State private var showBatchDeleteConfirm = false
+    @State private var removedDemoNoticeVisible = false
     @State private var showFileImporter = false
     @State private var showAppleMusicPicker = false
     @State private var pendingMidiFile: ParsedMidiFile?
@@ -53,11 +59,16 @@ struct LibraryView: View {
         if width > 960 { count = 4 }
         else if width > 620 { count = 3 }
         else { count = 2 }
-        return Array(repeating: GridItem(.flexible(), spacing: 14), count: count)
+        return Array(repeating: GridItem(.flexible(), spacing: 12), count: count)
+    }
+
+    /// Respects the sticky Studio Demos setting — studio demos stay hidden unless enabled in Studio Settings.
+    private var visibleSongs: [Song] {
+        songs.filter { showStudioDemos || $0.sourceType != .studioDemo }
     }
 
     private var filteredSongs: [Song] {
-        songs.filter { song in
+        visibleSongs.filter { song in
             let matchesFilter: Bool = switch activeFilter {
             case .all: true
             case .favorites: song.isFavorite
@@ -75,6 +86,18 @@ struct LibraryView: View {
         }
     }
 
+    private var isSearchActive: Bool {
+        !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var effectiveRecordingsExpanded: Bool {
+        isRecordingsExpanded || isSearchActive
+    }
+
+    private var allFilteredSelected: Bool {
+        !filteredSongs.isEmpty && filteredSongs.allSatisfy { selectedSongIDs.contains($0.id) }
+    }
+
     var body: some View {
         NavigationStack {
             GeometryReader { geo in
@@ -83,8 +106,8 @@ struct LibraryView: View {
                     BigNoteSceneBackground(accent: .bigNoteCyan, secondaryAccent: .bigNoteViolet)
 
                     ScrollView {
-                        VStack(alignment: .leading, spacing: 18) {
-                            // Quick Studio Capture Cluster.
+                        VStack(alignment: .leading, spacing: 16) {
+                            // Clear Getting-Started Action Card.
                             QuickActionsCluster(
                                 isLandscape: isLandscape,
                                 onImportFiles: { showFileImporter = true },
@@ -114,67 +137,8 @@ struct LibraryView: View {
                                 .transition(.opacity.combined(with: .scale(scale: 0.96)))
                             }
 
-                            // Filter Chips inside Liquid Glass Container.
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                GlassEffectContainer(spacing: 8) {
-                                    HStack(spacing: 8) {
-                                        ForEach(LibraryFilter.allCases) { filter in
-                                            let isSelected = filter == activeFilter
-                                            Button {
-                                                withAnimation(.snappy(duration: 0.22)) {
-                                                    activeFilter = filter
-                                                }
-                                            } label: {
-                                                Text(filter.rawValue)
-                                                    .font(.caption.weight(.bold))
-                                                    .foregroundStyle(isSelected ? Color.bigNoteObsidian : .white.opacity(0.88))
-                                                    .padding(.horizontal, 14)
-                                                    .padding(.vertical, 8)
-                                                    .background {
-                                                        if isSelected {
-                                                            Capsule().fill(Color.bigNoteCyan)
-                                                        }
-                                                    }
-                                                    .liquidGlassChrome(in: Capsule())
-                                            }
-                                            .buttonStyle(.plain)
-                                        }
-                                    }
-                                }
-                                .padding(.vertical, 2)
-                            }
-
-                            // Adaptive 2/3/4-Column Song Cards Grid.
-                            if filteredSongs.isEmpty {
-                                ContentUnavailableView(
-                                    "No Tracks Found",
-                                    systemImage: "music.note.list",
-                                    description: Text("Import any MP3, WAV, M4A, or video file—or open Live Mic to jam.")
-                                )
-                                .padding(.vertical, 36)
-                            } else {
-                                LazyVGrid(columns: cardColumns(for: geo.size.width), spacing: 14) {
-                                    ForEach(filteredSongs, id: \.id) { song in
-                                        Button {
-                                            let isScore = song.sourceType == .midiFile || song.sourceType == .musicXML || song.sourceType == .scoreLibrary
-                                            preferredInitialDeckTab = isScore ? .score : .stage
-                                            selectedSong = song
-                                        } label: {
-                                            SongCardView(
-                                                song: song,
-                                                onToggleFavorite: {
-                                                    song.isFavorite.toggle()
-                                                    try? modelContext.save()
-                                                },
-                                                onDelete: {
-                                                    deleteSong(song)
-                                                }
-                                            )
-                                        }
-                                        .buttonStyle(.plain)
-                                    }
-                                }
-                            }
+                            // Collapsible & Manageable Recordings Card.
+                            recordingsCard(availableWidth: geo.size.width)
                         }
                         .padding(.horizontal, 16)
                         .padding(.top, 8)
@@ -185,11 +149,24 @@ struct LibraryView: View {
             .navigationTitle("BigNote")
             .navigationBarTitleDisplayMode(.large)
             .toolbarColorScheme(.dark, for: .navigationBar)
-            .searchable(text: $searchText, prompt: "Search songs, artists, or keys")
+            .searchable(text: $searchText, prompt: "Search recordings, artists, or keys")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Import Audio", systemImage: "plus") {
-                        showFileImporter = true
+                    Menu {
+                        Button("Live Mic", systemImage: "waveform.and.mic") {
+                            onSwitchTab(.liveMic)
+                        }
+                        Button("Import File", systemImage: "folder.badge.plus") {
+                            showFileImporter = true
+                        }
+                        Button("YouTube & Web", systemImage: "play.rectangle.fill") {
+                            onSwitchTab(.browse)
+                        }
+                        Button("Apple Music", systemImage: "music.note") {
+                            showAppleMusicPicker = true
+                        }
+                    } label: {
+                        Label("Add Song", systemImage: "plus")
                     }
                 }
             }
@@ -236,6 +213,18 @@ struct LibraryView: View {
                     }
                 )
             }
+            .confirmationDialog(
+                "Remove \(selectedSongIDs.count) \(selectedSongIDs.count == 1 ? "Recording" : "Recordings")?",
+                isPresented: $showBatchDeleteConfirm,
+                titleVisibility: .visible
+            ) {
+                Button("Remove Selected", role: .destructive) {
+                    deleteSelectedSongs()
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Removed recordings and their local audio files are deleted from this device. Default demos can be restored anytime in Studio Settings.")
+            }
             .alert("BigNote", isPresented: Binding(
                 get: { alertMessage != nil },
                 set: { if !$0 { alertMessage = nil } }
@@ -244,10 +233,364 @@ struct LibraryView: View {
             } message: {
                 Text(alertMessage ?? "")
             }
+            .onChange(of: visibleSongs.count) { _, newCount in
+                if newCount == 0 {
+                    isManagingRecordings = false
+                    selectedSongIDs.removeAll()
+                } else {
+                    let validIDs = Set(visibleSongs.map(\.id))
+                    selectedSongIDs.formIntersection(validIDs)
+                }
+            }
             .task {
-                await seedStudioDemosIfNeeded()
+                if showStudioDemos && !seededDemos {
+                    await DemoTrackManager.seedDemosIfEmpty(in: modelContext, existingSongs: songs)
+                }
             }
         }
+    }
+
+    // MARK: - Collapsible Recordings Card
+
+    private func recordingsCard(availableWidth: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            // Card Header: Collapse/Expand + Count + Manage Toggle.
+            HStack(spacing: 10) {
+                Button {
+                    withAnimation(.snappy(duration: 0.25)) {
+                        isRecordingsExpanded.toggle()
+                        if !isRecordingsExpanded {
+                            isManagingRecordings = false
+                            selectedSongIDs.removeAll()
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "chevron.down")
+                            .font(.caption.weight(.heavy))
+                            .foregroundStyle(Color.bigNoteCyan)
+                            .rotationEffect(.degrees(effectiveRecordingsExpanded ? 0 : -90))
+                            .frame(width: 24, height: 24)
+                            .background(Circle().fill(Color.bigNoteCyan.opacity(0.14)))
+
+                        Text("Recordings")
+                            .font(.headline.weight(.bold))
+                            .foregroundStyle(.white)
+
+                        Text("\(visibleSongs.count)")
+                            .font(.caption2.monospacedDigit().weight(.heavy))
+                            .foregroundStyle(Color.bigNoteGold)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .shadedGlass(cornerRadius: 8, accent: .bigNoteGold)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(effectiveRecordingsExpanded ? "Collapse Recordings" : "Expand Recordings")
+                .accessibilityValue("\(visibleSongs.count) recordings")
+
+                Spacer(minLength: 8)
+
+                if !visibleSongs.isEmpty {
+                    if effectiveRecordingsExpanded {
+                        Button {
+                            withAnimation(.snappy(duration: 0.22)) {
+                                isManagingRecordings.toggle()
+                                if !isManagingRecordings {
+                                    selectedSongIDs.removeAll()
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: isManagingRecordings ? "checkmark" : "trash")
+                                    .font(.caption2.weight(.bold))
+                                Text(isManagingRecordings ? "Done" : "Manage")
+                                    .font(.caption.weight(.bold))
+                            }
+                            .foregroundStyle(isManagingRecordings ? Color.bigNoteObsidian : .white.opacity(0.9))
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 6)
+                            .background {
+                                if isManagingRecordings {
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.bigNoteCyan)
+                                }
+                            }
+                            .shadedGlass(
+                                cornerRadius: 10,
+                                isFocused: isManagingRecordings,
+                                accent: isManagingRecordings ? .bigNoteCyan : .bigNoteCoral
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    } else {
+                        Button {
+                            withAnimation(.snappy(duration: 0.25)) {
+                                isRecordingsExpanded = true
+                            }
+                        } label: {
+                            Text("Show")
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(Color.bigNoteCyan)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .shadedGlass(cornerRadius: 10, accent: .bigNoteCyan)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+
+            if !effectiveRecordingsExpanded {
+                // Balanced collapsed summary so the card stays informative and never reads as a skinny strip.
+                Text(collapsedSummaryText)
+                    .font(.caption)
+                    .foregroundStyle(.white.opacity(0.62))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        withAnimation(.snappy(duration: 0.25)) {
+                            isRecordingsExpanded = true
+                        }
+                    }
+            } else {
+                // Subtle feedback banner after removing a canned demo track.
+                if removedDemoNoticeVisible {
+                    HStack(spacing: 10) {
+                        Image(systemName: "sparkles")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(Color.bigNoteGold)
+                        Text("Demo removed. Restore defaults anytime in Studio.")
+                            .font(.caption)
+                            .foregroundStyle(.white.opacity(0.85))
+                        Spacer(minLength: 4)
+                        Button("Studio") {
+                            removedDemoNoticeVisible = false
+                            onSwitchTab(.studio)
+                        }
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(Color.bigNoteGold)
+                        Button {
+                            withAnimation(.snappy) { removedDemoNoticeVisible = false }
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.caption2.weight(.bold))
+                                .foregroundStyle(.white.opacity(0.55))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Dismiss notice")
+                    }
+                    .padding(10)
+                    .shadedGlass(cornerRadius: 12, accent: .bigNoteGold)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+                }
+
+                // Batch-management bar while Manage mode is active.
+                if isManagingRecordings && !filteredSongs.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 10) {
+                            Button {
+                                withAnimation(.snappy(duration: 0.18)) {
+                                    if allFilteredSelected {
+                                        for song in filteredSongs {
+                                            selectedSongIDs.remove(song.id)
+                                        }
+                                    } else {
+                                        for song in filteredSongs {
+                                            selectedSongIDs.insert(song.id)
+                                        }
+                                    }
+                                }
+                            } label: {
+                                Text(allFilteredSelected ? "Clear Selection" : "Select All")
+                                    .font(.caption.weight(.bold))
+                                    .foregroundStyle(.white.opacity(0.9))
+                                    .padding(.horizontal, 11)
+                                    .padding(.vertical, 7)
+                                    .shadedGlass(cornerRadius: 10, accent: .bigNoteCyan)
+                            }
+                            .buttonStyle(.plain)
+
+                            Spacer()
+
+                            Button {
+                                showBatchDeleteConfirm = true
+                            } label: {
+                                Label(
+                                    selectedSongIDs.isEmpty ? "Remove" : "Remove (\(selectedSongIDs.count))",
+                                    systemImage: "trash.fill"
+                                )
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 7)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .fill(selectedSongIDs.isEmpty ? Color.bigNoteCoral.opacity(0.28) : Color.bigNoteCoral)
+                                )
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(selectedSongIDs.isEmpty)
+                        }
+
+                        Text("Tap cards to select multiple, or tap the red trash button on any card to remove it immediately.")
+                            .font(.caption2)
+                            .foregroundStyle(.white.opacity(0.58))
+                    }
+                    .padding(10)
+                    .shadedGlass(cornerRadius: 14, accent: .bigNoteCoral)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+                }
+
+                // Filter Chips inside Liquid Glass Container (shown only when recordings exist).
+                if !visibleSongs.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        GlassEffectContainer(spacing: 8) {
+                            HStack(spacing: 8) {
+                                ForEach(LibraryFilter.allCases) { filter in
+                                    let isSelected = filter == activeFilter
+                                    Button {
+                                        withAnimation(.snappy(duration: 0.22)) {
+                                            activeFilter = filter
+                                        }
+                                    } label: {
+                                        Text(filter.rawValue)
+                                            .font(.caption.weight(.bold))
+                                            .foregroundStyle(isSelected ? Color.bigNoteObsidian : .white.opacity(0.88))
+                                            .padding(.horizontal, 13)
+                                            .padding(.vertical, 7)
+                                            .background {
+                                                if isSelected {
+                                                    Capsule().fill(Color.bigNoteCyan)
+                                                }
+                                            }
+                                            .liquidGlassChrome(in: Capsule())
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+                        .padding(.vertical, 2)
+                    }
+                }
+
+                // Song Cards Grid or Clear Guided Empty State.
+                if visibleSongs.isEmpty {
+                    emptyLibraryState
+                } else if filteredSongs.isEmpty {
+                    VStack(spacing: 10) {
+                        Image(systemName: "line.3.horizontal.decrease.circle")
+                            .font(.title2)
+                            .foregroundStyle(.white.opacity(0.45))
+                        Text("No matching recordings")
+                            .font(.subheadline.weight(.bold))
+                            .foregroundStyle(.white)
+                        if activeFilter != .all {
+                            Button("Show All Recordings") {
+                                withAnimation(.snappy) { activeFilter = .all }
+                            }
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(Color.bigNoteCyan)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 7)
+                            .shadedGlass(cornerRadius: 10, accent: .bigNoteCyan)
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 24)
+                } else {
+                    LazyVGrid(columns: cardColumns(for: availableWidth), spacing: 12) {
+                        ForEach(filteredSongs, id: \.id) { song in
+                            SongCardView(
+                                song: song,
+                                isManaging: isManagingRecordings,
+                                isSelected: selectedSongIDs.contains(song.id),
+                                onOpen: {
+                                    let isScore = song.sourceType == .midiFile || song.sourceType == .musicXML || song.sourceType == .scoreLibrary
+                                    preferredInitialDeckTab = isScore ? .score : .stage
+                                    selectedSong = song
+                                },
+                                onToggleSelect: {
+                                    withAnimation(.snappy(duration: 0.16)) {
+                                        if selectedSongIDs.contains(song.id) {
+                                            selectedSongIDs.remove(song.id)
+                                        } else {
+                                            selectedSongIDs.insert(song.id)
+                                        }
+                                    }
+                                },
+                                onToggleFavorite: {
+                                    song.isFavorite.toggle()
+                                    try? modelContext.save()
+                                },
+                                onDelete: {
+                                    withAnimation(.snappy(duration: 0.22)) {
+                                        deleteSong(song)
+                                    }
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        .glassCard(accent: .bigNoteViolet, cornerRadius: 24, padding: 14)
+    }
+
+    private var collapsedSummaryText: String {
+        if visibleSongs.isEmpty {
+            return "No recordings yet — pick any source in Start a Song above."
+        }
+        let demoCount = visibleSongs.filter { $0.sourceType == .studioDemo }.count
+        let noun = visibleSongs.count == 1 ? "recording" : "recordings"
+        if demoCount > 0 {
+            return "\(visibleSongs.count) \(noun) (\(demoCount) demo) hidden — tap to expand."
+        }
+        return "\(visibleSongs.count) \(noun) hidden — tap to expand."
+    }
+
+    private var emptyLibraryState: some View {
+        VStack(spacing: 12) {
+            ZStack {
+                Circle()
+                    .fill(Color.bigNoteViolet.opacity(0.2))
+                    .frame(width: 52, height: 52)
+                Image(systemName: "music.note.list")
+                    .font(.title3.weight(.bold))
+                    .foregroundStyle(Color.bigNoteCyan)
+            }
+
+            VStack(spacing: 4) {
+                Text("No Recordings Yet")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(.white)
+
+                Text("Pick any source in Start a Song above to analyze a track. Your saved sessions appear here.")
+                    .font(.caption)
+                    .foregroundStyle(.white.opacity(0.66))
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if !showStudioDemos {
+                Button {
+                    onSwitchTab(.studio)
+                } label: {
+                    Label("Want sample songs? Turn on Demos in Studio", systemImage: "sparkles")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Color.bigNoteGold)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .shadedGlass(cornerRadius: 12, accent: .bigNoteGold)
+                }
+                .buttonStyle(.plain)
+                .padding(.top, 2)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 20)
+        .padding(.horizontal, 8)
     }
 
     // MARK: - Media & Symbolic Score Import
@@ -456,92 +799,35 @@ struct LibraryView: View {
         }
     }
 
+    // MARK: - Deletion
+
     private func deleteSong(_ song: Song) {
-        if let url = song.audioFileURL {
-            try? FileManager.default.removeItem(at: url)
+        let wasDemo = song.sourceType == .studioDemo
+        if selectedSong?.id == song.id {
+            selectedSong = nil
         }
-        modelContext.delete(song)
-        try? modelContext.save()
+        selectedSongIDs.remove(song.id)
+        DemoTrackManager.deleteSong(song, in: modelContext)
+        if wasDemo {
+            removedDemoNoticeVisible = true
+        }
     }
 
-    /// Generates 3 real, playable synthesized studio tracks on first launch so every feature works immediately.
-    private func seedStudioDemosIfNeeded() async {
-        guard !seededDemos, songs.isEmpty else { return }
-        seededDemos = true
+    private func deleteSelectedSongs() {
+        let targets = visibleSongs.filter { selectedSongIDs.contains($0.id) }
+        guard !targets.isEmpty else { return }
 
-        for seed in DemoTrackSynthesizer.seeds {
-            do {
-                let synth = try await Task.detached(priority: .userInitiated) {
-                    try DemoTrackSynthesizer.synthesizeWAV(for: seed)
-                }.value
-
-                let song = Song(
-                    title: seed.title,
-                    artist: seed.artist,
-                    duration: synth.duration,
-                    bpm: seed.bpm,
-                    detectedKeyRoot: seed.keyRoot,
-                    detectedKeyIsMinor: seed.keyIsMinor,
-                    sourceType: .studioDemo,
-                    audioFileName: synth.fileName,
-                    waveformSamples: synth.waveform,
-                    colorSeed: seed.colorSeed
-                )
-
-                let beatDur = 60.0 / seed.bpm
-                let barDur = beatDur * 4.0
-
-                for (idx, chord) in seed.progression.enumerated() {
-                    let start = Double(idx) * barDur
-                    song.chords.append(
-                        ChordEvent(
-                            startTime: start,
-                            endTime: start + barDur,
-                            barIndex: idx + 1,
-                            beatInBar: 1,
-                            symbol: chord,
-                            confidence: 0.96
-                        )
-                    )
-                    for b in 0..<4 {
-                        song.beats.append(
-                            BeatMarker(
-                                timestamp: start + Double(b) * beatDur,
-                                barIndex: idx + 1,
-                                beatInBar: b + 1,
-                                isDownbeat: b == 0
-                            )
-                        )
-                    }
-                    // Populate MIDI notes from the progression so Midify Piano Roll & .mid export shine immediately.
-                    for midi in chord.auditionMidiNotes() {
-                        song.midiNotes.append(
-                            MidiNoteEvent(
-                                midiPitch: midi,
-                                startTime: start,
-                                duration: barDur * 0.92,
-                                velocity: 94
-                            )
-                        )
-                    }
-                }
-
-                for lyric in seed.lyrics {
-                    let start = Double(lyric.bar - 1) * barDur
-                    song.lyrics.append(
-                        LyricLine(
-                            startTime: start,
-                            endTime: start + barDur * 1.9,
-                            text: lyric.text
-                        )
-                    )
-                }
-
-                modelContext.insert(song)
-            } catch {
-                // Skip failed demo seed gracefully.
-            }
+        let removedAnyDemo = targets.contains { $0.sourceType == .studioDemo }
+        if let current = selectedSong, targets.contains(where: { $0.id == current.id }) {
+            selectedSong = nil
         }
-        try? modelContext.save()
+        selectedSongIDs.removeAll()
+        DemoTrackManager.deleteSongs(targets, in: modelContext)
+        if removedAnyDemo {
+            removedDemoNoticeVisible = true
+        }
+        if visibleSongs.isEmpty {
+            isManagingRecordings = false
+        }
     }
 }

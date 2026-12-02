@@ -3,21 +3,40 @@
 //  BigNote
 //
 
+import SwiftData
 import SwiftUI
 
 struct StudioSettingsView: View {
+    @Environment(\.modelContext) private var modelContext
+    @Query(sort: \Song.createdAt, order: .reverse) private var allSongs: [Song]
+
     @AppStorage("bignote.preferFlats") private var preferFlats = false
     @AppStorage("bignote.leftHanded") private var isLeftHanded = false
     @AppStorage("bignote.extendedChords") private var extendedChords = true
+    @AppStorage(AudioPlaybackEngine.syncOffsetMsKey) private var visualSyncOffsetMs: Double = 0
+    @AppStorage(DemoTrackManager.showDemosKey) private var showStudioDemos = false
     @AppStorage(NoteNamingStyle.storageKey) private var noteNamingRaw = NoteNamingStyle.letters.rawValue
     @AppStorage(PianoVoicePreset.storageKey) private var pianoVoiceRaw = PianoVoicePreset.concertGrand.rawValue
     @AppStorage(InstrumentPreferences.storageKey) private var enabledInstrumentsRaw = InstrumentPreferences.defaultRawValue
     @AppStorage(InstrumentPreferences.defaultInstrumentKey) private var defaultInstrumentRaw = InstrumentType.piano.rawValue
 
+    @State private var isUpdatingDemos = false
+    @State private var demoStatusMessage: String?
+
     private let neuralSlots = CoreMLModelRegistry.inspectSlots()
 
     private var enabledInstruments: [InstrumentType] {
         InstrumentPreferences.enabledInstruments(from: enabledInstrumentsRaw)
+    }
+
+    private var installedDemos: [Song] {
+        allSongs.filter { $0.sourceType == .studioDemo }
+    }
+
+    private var syncOffsetLabel: String {
+        let ms = Int(visualSyncOffsetMs.rounded())
+        if ms == 0 { return "0 ms (Auto)" }
+        return ms > 0 ? "+\(ms) ms" : "\(ms) ms"
     }
 
     var body: some View {
@@ -124,6 +143,9 @@ struct StudioSettingsView: View {
                         }
                         .glassCard(accent: .bigNoteGold, cornerRadius: 24, padding: 18)
 
+                        // Sticky Demo Tracks Toggle & Reset Card.
+                        demoTracksCard
+
                         // Musician Preferences Card.
                         VStack(alignment: .leading, spacing: 14) {
                             Label("Musician Profile", systemImage: "person.crop.circle.fill")
@@ -173,6 +195,50 @@ struct StudioSettingsView: View {
                                 .padding(12)
                                 .shadedGlass(cornerRadius: 14, accent: .bigNoteGold)
                             }
+
+                            VStack(alignment: .leading, spacing: 8) {
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text("Roll & Score Sync Trim")
+                                            .font(.subheadline.weight(.semibold))
+                                            .foregroundStyle(.white)
+                                        Text("Auto-compensates speaker & Bluetooth latency. Fine-tune if an external receiver drifts.")
+                                            .font(.caption)
+                                            .foregroundStyle(.white.opacity(0.6))
+                                    }
+                                    Spacer(minLength: 8)
+                                    if abs(visualSyncOffsetMs) >= 1 {
+                                        Button("Reset") {
+                                            withAnimation(.snappy) { visualSyncOffsetMs = 0 }
+                                        }
+                                        .font(.caption2.weight(.heavy))
+                                        .foregroundStyle(Color.bigNoteCyan)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 4)
+                                        .shadedGlass(cornerRadius: 8, accent: .bigNoteCyan)
+                                        .buttonStyle(.plain)
+                                    }
+                                }
+
+                                Slider(value: $visualSyncOffsetMs, in: -400...400, step: 25)
+                                    .tint(.bigNoteCyan)
+
+                                HStack {
+                                    Text("Delay Visuals")
+                                        .font(.caption2)
+                                        .foregroundStyle(.white.opacity(0.5))
+                                    Spacer()
+                                    Text(syncOffsetLabel)
+                                        .font(.caption2.monospacedDigit().weight(.heavy))
+                                        .foregroundStyle(abs(visualSyncOffsetMs) < 1 ? Color.bigNoteMint : Color.bigNoteGold)
+                                    Spacer()
+                                    Text("Advance Visuals")
+                                        .font(.caption2)
+                                        .foregroundStyle(.white.opacity(0.5))
+                                }
+                            }
+                            .padding(12)
+                            .shadedGlass(cornerRadius: 14, accent: .bigNoteCyan)
                         }
                         .glassCard(accent: .bigNoteViolet, cornerRadius: 24, padding: 18)
 
@@ -309,6 +375,122 @@ struct StudioSettingsView: View {
             .navigationTitle("Studio")
             .navigationBarTitleDisplayMode(.inline)
             .toolbarColorScheme(.dark, for: .navigationBar)
+            .onChange(of: showStudioDemos) { _, enabled in
+                guard !isUpdatingDemos else { return }
+                demoStatusMessage = nil
+                guard enabled, installedDemos.isEmpty else { return }
+                Task {
+                    isUpdatingDemos = true
+                    await DemoTrackManager.seedDemosIfEmpty(in: modelContext, existingSongs: allSongs)
+                    isUpdatingDemos = false
+                }
+            }
+        }
+    }
+
+    // MARK: - Demo Tracks Card
+
+    private var demoStatusBadgeText: String {
+        if isUpdatingDemos { return "Updating…" }
+        guard showStudioDemos else { return "Off" }
+        return "\(installedDemos.count) of \(DemoTrackManager.totalDemoCount)"
+    }
+
+    private var demoFooterText: String {
+        if let demoStatusMessage {
+            return demoStatusMessage
+        }
+        let missing = max(0, DemoTrackManager.totalDemoCount - installedDemos.count)
+        if !showStudioDemos {
+            return "Demo tracks are hidden. Turn on above or tap Reset Demo Tracks to restore all \(DemoTrackManager.totalDemoCount) sample songs."
+        }
+        if missing > 0 {
+            let noun = missing == 1 ? "demo" : "demos"
+            return "\(missing) default \(noun) removed from your Library. Reset to bring back all \(DemoTrackManager.totalDemoCount)."
+        }
+        return "All \(DemoTrackManager.totalDemoCount) default studio demos are active in your Library."
+    }
+
+    private var demoTracksCard: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Label("Demo Tracks", systemImage: "sparkles")
+                    .font(.headline.weight(.bold))
+                    .foregroundStyle(.white)
+                Spacer()
+                Text(demoStatusBadgeText)
+                    .font(.caption2.weight(.heavy))
+                    .foregroundStyle(showStudioDemos ? Color.bigNoteGold : .white.opacity(0.65))
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 5)
+                    .shadedGlass(cornerRadius: 9, accent: showStudioDemos ? .bigNoteGold : .bigNoteCyan)
+            }
+
+            Toggle(isOn: $showStudioDemos) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Show Demo Tracks")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.white)
+                    Text("Off by default. Stays sticky until you change it.")
+                        .font(.caption)
+                        .foregroundStyle(.white.opacity(0.6))
+                }
+            }
+            .tint(.bigNoteGold)
+            .disabled(isUpdatingDemos)
+            .padding(12)
+            .shadedGlass(cornerRadius: 14, accent: .bigNoteGold)
+
+            VStack(alignment: .leading, spacing: 10) {
+                Text(demoFooterText)
+                    .font(.caption)
+                    .foregroundStyle(demoStatusMessage != nil ? Color.bigNoteMint : .white.opacity(0.65))
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Button {
+                    Task { await resetDemos() }
+                } label: {
+                    HStack(spacing: 8) {
+                        if isUpdatingDemos {
+                            ProgressView()
+                                .controlSize(.small)
+                                .tint(.bigNoteGold)
+                        } else {
+                            Image(systemName: "arrow.counterclockwise")
+                                .font(.subheadline.weight(.bold))
+                                .foregroundStyle(Color.bigNoteGold)
+                        }
+                        Text(isUpdatingDemos ? "Restoring Demos…" : "Reset Demo Tracks")
+                            .font(.subheadline.weight(.bold))
+                            .foregroundStyle(.white)
+                        Spacer()
+                        Text("\(DemoTrackManager.totalDemoCount) Songs")
+                            .font(.caption2.weight(.heavy))
+                            .foregroundStyle(Color.bigNoteGold.opacity(0.85))
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 11)
+                    .shadedGlass(
+                        cornerRadius: 14,
+                        isFocused: showStudioDemos && installedDemos.count < DemoTrackManager.totalDemoCount,
+                        accent: .bigNoteGold
+                    )
+                }
+                .buttonStyle(.plain)
+                .disabled(isUpdatingDemos)
+            }
+        }
+        .glassCard(accent: .bigNoteAmber, cornerRadius: 24, padding: 18)
+    }
+
+    private func resetDemos() async {
+        isUpdatingDemos = true
+        demoStatusMessage = nil
+        await DemoTrackManager.resetDemos(in: modelContext, existingSongs: allSongs)
+        showStudioDemos = true
+        isUpdatingDemos = false
+        withAnimation(.snappy) {
+            demoStatusMessage = "Restored all \(DemoTrackManager.totalDemoCount) default demo tracks."
         }
     }
 }

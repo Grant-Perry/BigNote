@@ -54,7 +54,7 @@ struct SongPlayerView: View {
     private var sortedMidi: [MidiNoteEvent] { song.sortedMidiNotes }
 
     private var activeChordEvent: ChordEvent? {
-        sortedChords.last(where: { $0.startTime <= player.currentTime + 0.05 }) ?? sortedChords.first
+        sortedChords.last(where: { $0.startTime <= player.currentTime + 0.015 }) ?? sortedChords.first
     }
 
     private var nextChordSymbol: ChordSymbol? {
@@ -67,7 +67,7 @@ struct SongPlayerView: View {
     }
 
     private var currentBeatInfo: (bar: Int, beat: Int) {
-        if let beat = sortedBeats.last(where: { $0.timestamp <= player.currentTime + 0.04 }) {
+        if let beat = sortedBeats.last(where: { $0.timestamp <= player.currentTime + 0.015 }) {
             return (beat.barIndex, beat.beatInBar)
         }
         return (activeChordEvent?.barIndex ?? 1, 1)

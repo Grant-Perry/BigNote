@@ -76,16 +76,22 @@ struct GrandStaffScoreView: View {
                     Text(score.keySpec.displayName)
                         .font(.caption.weight(.bold))
                         .foregroundStyle(Color.bigNoteGold)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                     Text("•")
                         .foregroundStyle(.white.opacity(0.35))
                     Text(score.timeSignatureDisplay)
                         .font(.caption.monospacedDigit().weight(.bold))
                         .foregroundStyle(.white.opacity(0.85))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                     Text("•")
                         .foregroundStyle(.white.opacity(0.35))
                     Text("♩\(Int(score.bpm.rounded()))")
                         .font(.caption.monospacedDigit().weight(.bold))
                         .foregroundStyle(Color.bigNoteCyan)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                 }
 
                 Spacer()
@@ -184,9 +190,9 @@ private struct GrandStaffSystemRow: View {
     private var lineSpacing: CGFloat { 8.0 * staffZoom }
     private var halfStep: CGFloat { lineSpacing / 2.0 }
     private var staffHeight: CGFloat { lineSpacing * 4 }
-    private var staffGap: CGFloat { 42.0 * staffZoom }
-    private var topPadding: CGFloat { (showChords ? 32.0 : 18.0) * staffZoom }
-    private var bottomPadding: CGFloat { (showRomanNumerals ? 26.0 : 16.0) * staffZoom }
+    private var staffGap: CGFloat { 46.0 * staffZoom }
+    private var topPadding: CGFloat { (showChords ? 44.0 : 24.0) * staffZoom }
+    private var bottomPadding: CGFloat { (showRomanNumerals ? 28.0 : 18.0) * staffZoom }
     private var totalHeight: CGFloat { topPadding + staffHeight * 2 + staffGap + bottomPadding }
 
     var body: some View {
@@ -302,7 +308,7 @@ private struct GrandStaffSystemRow: View {
                                 let chTxt = Text(name)
                                     .font(.system(size: 11.5 * staffZoom, weight: .heavy, design: .rounded))
                                     .foregroundStyle(chordTextColor)
-                                ctx.draw(chTxt, at: CGPoint(x: cx, y: trebleTopY - 21 * staffZoom))
+                                ctx.draw(chTxt, at: CGPoint(x: cx, y: trebleTopY - 30 * staffZoom))
                             }
                             if showRomanNumerals {
                                 let rnTxt = Text(c.romanNumeral)
@@ -335,10 +341,13 @@ private struct GrandStaffSystemRow: View {
                         isTreble: false
                     )
 
-                    // Playhead cursor inside active measure.
+                    // Playhead cursor inside active measure (uses the exact same horizontal inset as drawEvents).
                     if currentTime >= m.startTime && currentTime <= m.endTime {
                         let frac = CGFloat((currentTime - m.startTime) / max(0.05, m.endTime - m.startTime))
-                        let px = mX + 12 * staffZoom + frac * max(12, measureWidth - 22 * staffZoom)
+                        let padLeft: CGFloat = 15 * staffZoom
+                        let padRight: CGFloat = 18 * staffZoom
+                        let usable = max(16, measureWidth - padLeft - padRight)
+                        let px = mX + padLeft + frac * usable
                         var head = Path()
                         head.move(to: CGPoint(x: px, y: trebleTopY - 12 * staffZoom))
                         head.addLine(to: CGPoint(x: px, y: bassTopY + staffHeight + 12 * staffZoom))
@@ -398,12 +407,13 @@ private struct GrandStaffSystemRow: View {
         bassTopY: CGFloat,
         isTreble: Bool
     ) {
-        let padX: CGFloat = 14 * staffZoom
-        let usable = max(16, measureWidth - padX * 2)
+        let padLeft: CGFloat = 15 * staffZoom
+        let padRight: CGFloat = 18 * staffZoom
+        let usable = max(16, measureWidth - padLeft - padRight)
 
         for ev in events {
             let frac = CGFloat(ev.beatOffset / max(1.0, beatsPerMeasure))
-            let x = measureX + padX + frac * usable
+            let x = measureX + padLeft + frac * usable
             let isPlayingNow = currentTime >= ev.startTime - 0.03 && currentTime <= ev.endTime + 0.02
 
             if ev.isRest {

@@ -67,7 +67,7 @@ actor AudioFileAnalyzer {
             try Task.checkCancellation()
             let slice = Array(samples[offset..<(offset + frameSize)])
             let frame = ChromaAnalyzer.analyzeFrame(samples: slice, sampleRate: sampleRate, fftSize: frameSize)
-            rawFrames.append((Double(offset) / sampleRate, frame))
+            rawFrames.append((Double(offset + frameSize / 2) / sampleRate, frame))
             for i in 0..<12 {
                 globalChroma[i] += frame.chroma[i]
             }

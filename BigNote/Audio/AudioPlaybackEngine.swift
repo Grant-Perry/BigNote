@@ -11,6 +11,9 @@ import QuartzCore
 @MainActor
 @Observable
 final class AudioPlaybackEngine {
+    /// Optional user fine-tune trim in milliseconds (0 = automatic hardware/Bluetooth latency compensation).
+    static let syncOffsetMsKey = "bignote.visualSyncOffsetMs"
+
     var isPlaying = false
     var currentTime: Double = 0
     var duration: Double = 0
@@ -19,10 +22,19 @@ final class AudioPlaybackEngine {
     var loadedMediaURL: URL?
 
     var playbackRate: Float = 1.0 {
-        didSet { timePitch.rate = playbackRate }
+        didSet {
+            if isPlaying, audioFile != nil {
+                snapshotClockAnchor(usingRate: oldValue)
+            }
+            timePitch.rate = playbackRate
+            updateTimePitchBypass()
+        }
     }
     var pitchShiftSemitones: Int = 0 {
-        didSet { timePitch.pitch = Float(pitchShiftSemitones * 100) }
+        didSet {
+            timePitch.pitch = Float(pitchShiftSemitones * 100)
+            updateTimePitchBypass()
+        }
     }
     var stemMixer = StemMixerState() {
         didSet { applyStemEQ() }
@@ -54,12 +66,19 @@ final class AudioPlaybackEngine {
 
     private var audioFile: AVAudioFile?
     private var fileSampleRate: Double = 44_100
-    private var seekFrameOffset: AVAudioFramePosition = 0
     private var isGraphBuilt = false
     private var tickerTask: Task<Void, Never>?
+    private var prepareAudioTask: Task<Void, Never>?
+    private var pendingPlayTask: Task<Void, Never>?
     private var beatTimestamps: [Double] = []
     private var lastTriggeredBeatIndex: Int = -1
     private var clickBuffer: AVAudioPCMBuffer?
+
+    // Audible downstream clock state (immune to AVAudioPlayerNode / AVAudioUnitTimePitch upstream pull-ahead)
+    private var clockAnchorSongTime: Double = 0
+    private var clockAnchorHostSeconds: Double?
+    private var fallbackPlayStartHostSeconds: Double = 0
+    private var lastTrueAudioTime: Double = 0
 
     // Symbolic MIDI Score playback tracking
     private var scoreNotes: [ScorePlayableNote] = []
@@ -73,6 +92,11 @@ final class AudioPlaybackEngine {
         scoreNotes: [ScorePlayableNote] = []
     ) {
         stop()
+        prepareAudioTask?.cancel()
+        prepareAudioTask = nil
+        pendingPlayTask?.cancel()
+        pendingPlayTask = nil
+
         beatTimestamps = beats.sorted()
         lastTriggeredBeatIndex = -1
         self.scoreNotes = scoreNotes.sorted { $0.startTime < $1.startTime }
@@ -81,35 +105,39 @@ final class AudioPlaybackEngine {
         hasVideoTrack = false
 
         if let url {
-            do {
-                let file = try AVAudioFile(forReading: url)
-                audioFile = file
+            if let readyPCMURL = PlaybackAudioCache.existingCachedPCMURL(for: url) {
+                configureAudioFile(at: readyPCMURL, fallbackDuration: fallbackDuration, originalURL: url)
+            } else {
+                // First time opening a compressed file (MP3/M4A/MP4): decode via AVAssetReader into a cached PCM `.caf`
+                // so playback sample 0 & every seek match AudioFileAnalyzer's AVAssetReader timeline sample-for-sample.
+                audioFile = nil
                 hasAudioTrack = true
-                fileSampleRate = file.processingFormat.sampleRate
-                duration = max(fallbackDuration, Double(file.length) / fileSampleRate)
+                duration = max(fallbackDuration, scoreNotes.map(\.endTime).max() ?? 0)
                 originalAudioVolume = 1.0
                 pianoScoreVolume = 0.0
-                buildGraph(format: file.processingFormat)
-                applyStemEQ()
 
-                // Check asynchronously if this local file also carries a video track (MP4/MOV).
-                let assetURL = url
-                Task { [weak self] in
-                    let asset = AVURLAsset(url: assetURL)
-                    let videoTracks = (try? await asset.loadTracks(withMediaType: .video)) ?? []
+                let sourceURL = url
+                let fallbackDur = fallbackDuration
+                prepareAudioTask = Task { [weak self] in
+                    let resolvedURL = (try? await PlaybackAudioCache.ensurePCMFile(for: sourceURL)) ?? sourceURL
+                    guard !Task.isCancelled else { return }
                     await MainActor.run {
-                        if self?.loadedMediaURL == assetURL {
-                            self?.hasVideoTrack = !videoTracks.isEmpty
-                        }
+                        guard let self, self.loadedMediaURL == sourceURL else { return }
+                        self.configureAudioFile(at: resolvedURL, fallbackDuration: fallbackDur, originalURL: sourceURL)
                     }
                 }
-            } catch {
-                audioFile = nil
-                hasAudioTrack = false
-                duration = max(fallbackDuration, scoreNotes.map(\.endTime).max() ?? 0)
-                originalAudioVolume = 0.0
-                pianoScoreVolume = 0.85
-                ensureClickOnlyGraph()
+            }
+
+            // Check asynchronously if this local file also carries a video track (MP4/MOV).
+            let assetURL = url
+            Task { [weak self] in
+                let asset = AVURLAsset(url: assetURL)
+                let videoTracks = (try? await asset.loadTracks(withMediaType: .video)) ?? []
+                await MainActor.run {
+                    if self?.loadedMediaURL == assetURL {
+                        self?.hasVideoTrack = !videoTracks.isEmpty
+                    }
+                }
             }
         } else {
             audioFile = nil
@@ -121,12 +149,48 @@ final class AudioPlaybackEngine {
         }
 
         currentTime = 0
-        seekFrameOffset = 0
+        lastTrueAudioTime = 0
+        clockAnchorSongTime = 0
+        clockAnchorHostSeconds = nil
         loopStart = nil
         loopEnd = nil
         isLoopEnabled = false
         MidiScoreSynthEngine.shared.volume = pianoScoreVolume
         MidiScoreSynthEngine.shared.preset = pianoVoice
+    }
+
+    private func configureAudioFile(at playbackURL: URL, fallbackDuration: Double, originalURL: URL) {
+        do {
+            let file = try AVAudioFile(forReading: playbackURL)
+            audioFile = file
+            hasAudioTrack = true
+            fileSampleRate = file.processingFormat.sampleRate
+            let fileDuration = Double(file.length) / max(1, fileSampleRate)
+            duration = max(fallbackDuration, fileDuration)
+            originalAudioVolume = 1.0
+            pianoScoreVolume = 0.0
+            buildGraph(format: file.processingFormat)
+            applyStemEQ()
+        } catch {
+            // Fallback: try original URL directly if cached PCM couldn't be opened.
+            if playbackURL != originalURL, let fallbackFile = try? AVAudioFile(forReading: originalURL) {
+                audioFile = fallbackFile
+                hasAudioTrack = true
+                fileSampleRate = fallbackFile.processingFormat.sampleRate
+                duration = max(fallbackDuration, Double(fallbackFile.length) / max(1, fileSampleRate))
+                originalAudioVolume = 1.0
+                pianoScoreVolume = 0.0
+                buildGraph(format: fallbackFile.processingFormat)
+                applyStemEQ()
+                return
+            }
+            audioFile = nil
+            hasAudioTrack = false
+            duration = max(fallbackDuration, scoreNotes.map(\.endTime).max() ?? 0)
+            originalAudioVolume = 0.0
+            pianoScoreVolume = 0.85
+            ensureClickOnlyGraph()
+        }
     }
 
     func updateScoreNotes(_ notes: [ScorePlayableNote], beats: [Double]? = nil, duration newDuration: Double? = nil) {
@@ -157,6 +221,25 @@ final class AudioPlaybackEngine {
     }
 
     func play() {
+        pendingPlayTask?.cancel()
+        pendingPlayTask = nil
+
+        // If first-time MP3->PCM cache decode is still finishing (~0.2s), await it and start seamlessly.
+        if audioFile == nil, hasAudioTrack, let prep = prepareAudioTask {
+            pendingPlayTask = Task { [weak self] in
+                await prep.value
+                guard !Task.isCancelled else { return }
+                await MainActor.run {
+                    self?.beginPlaybackNow()
+                }
+            }
+            return
+        }
+
+        beginPlaybackNow()
+    }
+
+    private func beginPlaybackNow() {
         guard audioFile != nil || !scoreNotes.isEmpty || duration > 0 else { return }
         do {
             try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [.mixWithOthers])
@@ -164,9 +247,16 @@ final class AudioPlaybackEngine {
             if isGraphBuilt && !engine.isRunning {
                 try engine.start()
             }
+            let startFrom = max(0, min(max(0, duration - 0.05), lastTrueAudioTime))
             if let file = audioFile {
-                schedule(file: file, fromSeconds: currentTime)
+                timePitch.reset()
+                updateTimePitchBypass()
+                schedule(file: file, fromSeconds: startFrom)
+                playerNode.prepare(withFrameCount: 4096)
                 playerNode.play()
+                clockAnchorSongTime = startFrom
+                clockAnchorHostSeconds = nil
+                fallbackPlayStartHostSeconds = nowHostSeconds()
             }
             if pianoScoreVolume > 0.01 || !hasAudioTrack {
                 MidiScoreSynthEngine.shared.preset = pianoVoice
@@ -183,10 +273,14 @@ final class AudioPlaybackEngine {
     }
 
     func pause() {
+        pendingPlayTask?.cancel()
+        pendingPlayTask = nil
         if audioFile != nil {
             updateCurrentTimeFromPlayer()
             playerNode.stop()
+            timePitch.reset()
         }
+        clockAnchorHostSeconds = nil
         MidiScoreSynthEngine.shared.allNotesOff()
         isPlaying = false
         tickerTask?.cancel()
@@ -194,12 +288,17 @@ final class AudioPlaybackEngine {
     }
 
     func stop() {
+        pendingPlayTask?.cancel()
+        pendingPlayTask = nil
         playerNode.stop()
         clickNode.stop()
+        timePitch.reset()
         MidiScoreSynthEngine.shared.allNotesOff()
         isPlaying = false
         currentTime = 0
-        seekFrameOffset = 0
+        lastTrueAudioTime = 0
+        clockAnchorSongTime = 0
+        clockAnchorHostSeconds = nil
         lastTriggeredBeatIndex = -1
         nextScoreNoteIndex = 0
         tickerTask?.cancel()
@@ -207,8 +306,11 @@ final class AudioPlaybackEngine {
     }
 
     func seek(to seconds: Double) {
+        pendingPlayTask?.cancel()
+        pendingPlayTask = nil
         let clamped = max(0, min(max(duration, 0.1), seconds))
         currentTime = clamped
+        lastTrueAudioTime = clamped
         lastTriggeredBeatIndex = beatTimestamps.lastIndex(where: { $0 <= clamped }) ?? -1
         nextScoreNoteIndex = scoreNotes.firstIndex(where: { $0.startTime >= clamped - 0.015 }) ?? scoreNotes.count
         lastWallClock = CACurrentMediaTime()
@@ -217,9 +319,15 @@ final class AudioPlaybackEngine {
         guard let file = audioFile else { return }
         let wasPlaying = isPlaying
         playerNode.stop()
+        timePitch.reset()
+        clockAnchorSongTime = clamped
+        clockAnchorHostSeconds = nil
         if wasPlaying {
+            updateTimePitchBypass()
             schedule(file: file, fromSeconds: clamped)
+            playerNode.prepare(withFrameCount: 4096)
             playerNode.play()
+            fallbackPlayStartHostSeconds = nowHostSeconds()
         }
     }
 
@@ -274,6 +382,11 @@ final class AudioPlaybackEngine {
         }
         timePitch.rate = playbackRate
         timePitch.pitch = Float(pitchShiftSemitones * 100)
+        updateTimePitchBypass()
+    }
+
+    private func updateTimePitchBypass() {
+        timePitch.bypass = abs(playbackRate - 1.0) < 0.001 && pitchShiftSemitones == 0
     }
 
     private func ensureClickOnlyGraph() {
@@ -344,13 +457,34 @@ final class AudioPlaybackEngine {
         let startFrame = AVAudioFramePosition(max(0, min(Double(file.length - 1), fromSeconds * fileSampleRate)))
         let remaining = AVAudioFrameCount(max(0, file.length - startFrame))
         guard remaining > 0 else { return }
-        seekFrameOffset = startFrame
         playerNode.scheduleSegment(
             file,
             startingFrame: startFrame,
             frameCount: remaining,
             at: nil
         )
+    }
+
+    // MARK: - Audible Playback Clock
+
+    private func nowHostSeconds() -> Double {
+        AVAudioTime.seconds(forHostTime: mach_absolute_time())
+    }
+
+    private func audibleOutputLatency() -> Double {
+        let sessionLatency = AVAudioSession.sharedInstance().outputLatency
+        let nodeLatency = engine.outputNode.presentationLatency
+        return max(0, min(1.0, max(sessionLatency, nodeLatency)))
+    }
+
+    private func snapshotClockAnchor(usingRate rate: Float) {
+        guard let anchorHost = clockAnchorHostSeconds else { return }
+        let nowHost = nowHostSeconds()
+        let hwLatency = audibleOutputLatency()
+        let elapsedReal = max(0, (nowHost - anchorHost) - hwLatency)
+        clockAnchorSongTime = min(duration, clockAnchorSongTime + elapsedReal * Double(rate))
+        clockAnchorHostSeconds = nowHost - hwLatency
+        lastTrueAudioTime = clockAnchorSongTime
     }
 
     private func startTicker() {
@@ -383,29 +517,51 @@ final class AudioPlaybackEngine {
                 currentTime = duration
                 pause()
                 currentTime = 0
+                lastTrueAudioTime = 0
             }
         } else {
             currentTime = nextTime
+            lastTrueAudioTime = nextTime
         }
     }
 
+    /// Computes exact audible song time using the hardware-timestamped start of sample 0 minus actual
+    /// speaker/Bluetooth presentation latency, avoiding AVAudioPlayerNode & AVAudioUnitTimePitch pull-ahead.
     private func updateCurrentTimeFromPlayer() {
-        guard let nodeTime = playerNode.lastRenderTime,
-              let playerTime = playerNode.playerTime(forNodeTime: nodeTime) else {
-            return
+        let nowHost = nowHostSeconds()
+
+        if clockAnchorHostSeconds == nil {
+            let zeroPlayerTime = AVAudioTime(sampleTime: 0, atRate: fileSampleRate)
+            if let nodeTime = playerNode.nodeTime(forPlayerTime: zeroPlayerTime),
+               nodeTime.isHostTimeValid {
+                clockAnchorHostSeconds = AVAudioTime.seconds(forHostTime: nodeTime.hostTime)
+            } else if nowHost - fallbackPlayStartHostSeconds > 0.15 {
+                // Fallback if audio route doesn't report a valid hostTime (e.g. headless simulator).
+                clockAnchorHostSeconds = fallbackPlayStartHostSeconds
+            } else {
+                return
+            }
         }
-        let elapsedFrames = seekFrameOffset + playerTime.sampleTime
-        let sec = Double(elapsedFrames) / fileSampleRate
-        if sec >= duration - 0.04 {
+
+        guard let anchorHost = clockAnchorHostSeconds else { return }
+        let hwLatency = audibleOutputLatency()
+        let elapsedReal = max(0, (nowHost - anchorHost) - hwLatency)
+        let trueAudioSec = clockAnchorSongTime + elapsedReal * Double(playbackRate)
+
+        if trueAudioSec >= duration - 0.03 {
             if isLoopEnabled, let start = loopStart {
                 seek(to: start)
             } else {
+                lastTrueAudioTime = duration
                 currentTime = duration
                 pause()
                 currentTime = 0
+                lastTrueAudioTime = 0
             }
         } else {
-            currentTime = max(0, sec)
+            lastTrueAudioTime = max(0, trueAudioSec)
+            let userTrimSec = UserDefaults.standard.double(forKey: Self.syncOffsetMsKey) / 1000.0
+            currentTime = max(0, min(duration, lastTrueAudioTime + userTrimSec))
         }
     }
 

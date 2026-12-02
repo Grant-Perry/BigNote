@@ -225,4 +225,49 @@ struct BigNoteTests {
         #expect(pdfData.prefix(4) == Data("%PDF".utf8))
         #expect(pdfData.count > 1000)
     }
+
+    @Test func midiExtractorCapturesMelodyNotesBetweenChordsAndRepeatedStrikes() {
+        // Synthesize a 2.5s piano phrase at 22,050 Hz:
+        // 0.0–0.8s: C major chord (C3=48, E4=64, G4=67)
+        // 0.9–1.25s: Single passing melody note A4 (69)
+        // 1.35–1.70s: Single passing melody note B4 (71)
+        // 1.85–2.10s: Repeated C5 (72) strike 1
+        // 2.20–2.45s: Repeated C5 (72) strike 2
+        let sr = 22_050.0
+        let total = Int(sr * 2.6)
+        var samples = Array(repeating: Float(0), count: total)
+
+        func addPianoNote(midi: Int, start: Double, dur: Double, amp: Float = 0.25) {
+            let f = 440.0 * pow(2.0, Double(midi - 69) / 12.0)
+            let sIdx = Int(start * sr)
+            let count = min(total - sIdx, Int(dur * sr))
+            guard count > 0 else { return }
+            for i in 0..<count {
+                let t = Double(i) / sr
+                let env = Float(min(1.0, t / 0.01) * exp(-t * 3.2))
+                let tone = sin(2.0 * .pi * f * t)
+                    + 0.35 * sin(4.0 * .pi * f * t) * exp(-t * 4.0)
+                    + 0.15 * sin(6.0 * .pi * f * t) * exp(-t * 6.0)
+                samples[sIdx + i] += Float(tone) * env * amp
+            }
+        }
+
+        // Opening chord
+        addPianoNote(midi: 48, start: 0.0, dur: 0.75)
+        addPianoNote(midi: 64, start: 0.0, dur: 0.75)
+        addPianoNote(midi: 67, start: 0.0, dur: 0.75)
+        // Single passing melody notes between chords
+        addPianoNote(midi: 69, start: 0.90, dur: 0.32)
+        addPianoNote(midi: 71, start: 1.35, dur: 0.32)
+        // Repeated C5 strikes
+        addPianoNote(midi: 72, start: 1.80, dur: 0.28)
+        addPianoNote(midi: 72, start: 2.22, dur: 0.30)
+
+        let extracted = MidiExtractor.extractNotes(samples: samples, sampleRate: sr)
+        let pitches = Set(extracted.map(\.midiPitch))
+        #expect(pitches.contains(69), "Expected passing melody note A4 (69) to be transcribed")
+        #expect(pitches.contains(71), "Expected passing melody note B4 (71) to be transcribed")
+        let c5Strikes = extracted.filter { $0.midiPitch == 72 }
+        #expect(c5Strikes.count >= 2, "Expected repeated C5 strikes to split into separate notes")
+    }
 }

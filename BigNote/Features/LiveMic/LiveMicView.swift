@@ -26,6 +26,7 @@ struct LiveMicView: View {
 
     @AppStorage("bignote.leftHanded") private var isLeftHanded = false
     @AppStorage("bignote.preferFlats") private var preferFlats = false
+    @AppStorage("bignote.extendedChords") private var extendedChords = true
     @AppStorage(InstrumentPreferences.storageKey) private var enabledInstrumentsRaw = InstrumentPreferences.defaultRawValue
     @AppStorage(InstrumentPreferences.defaultInstrumentKey) private var defaultInstrumentRaw = InstrumentType.piano.rawValue
 
@@ -35,6 +36,11 @@ struct LiveMicView: View {
     @State private var selectedInstrument: InstrumentType = .piano
     @State private var selectedTuning: InstrumentTuning = .pianoStandard
     @State private var capoFret = 0
+    @State private var isSavingSession = false
+    @State private var saveProgress: Double = 0
+    @State private var saveStage = ""
+
+    private let analyzer = AudioFileAnalyzer()
 
     private var activeAccent: Color {
         micEngine.currentChord.map { BigNotePalette.accent(forPitchClass: $0.root.rawValue) } ?? .bigNoteCoral
@@ -84,6 +90,26 @@ struct LiveMicView: View {
             }
             .onDisappear {
                 micEngine.stop()
+            }
+            .overlay {
+                if isSavingSession {
+                    ZStack {
+                        Color.black.opacity(0.55).ignoresSafeArea()
+                        VStack(spacing: 12) {
+                            ProgressView(value: saveProgress)
+                                .tint(.bigNoteGold)
+                                .frame(width: 220)
+                            Text(saveStage.isEmpty ? "Transcribing every note & chord…" : saveStage)
+                                .font(.subheadline.weight(.bold))
+                                .foregroundStyle(.white)
+                            Text("\(Int((saveProgress * 100).rounded()))%")
+                                .font(.caption.monospacedDigit().weight(.heavy))
+                                .foregroundStyle(Color.bigNoteGold)
+                        }
+                        .padding(22)
+                        .glassCard(accent: .bigNoteGold, cornerRadius: 22, padding: 8)
+                    }
+                }
             }
         }
     }
@@ -175,7 +201,7 @@ struct LiveMicView: View {
                     .glassCard(accent: activeAccent, cornerRadius: 26, padding: 16)
                 }
 
-                if displayMode == .chordRoll && !micEngine.chordHistory.isEmpty {
+                if displayMode == .chordRoll && (!micEngine.chordHistory.isEmpty || micEngine.hasRecordedAudio) {
                     sessionActionButtons
                 }
 
@@ -235,7 +261,7 @@ struct LiveMicView: View {
                         Task { await micEngine.toggleListening() }
                     }
 
-                    if !micEngine.chordHistory.isEmpty {
+                    if !micEngine.chordHistory.isEmpty || micEngine.hasRecordedAudio {
                         compactSessionActionButtons
                     }
 
@@ -281,9 +307,9 @@ struct LiveMicView: View {
                         if isLeftPanelCollapsed {
                             HStack(spacing: 6) {
                                 listenTogglePill
-                                if !micEngine.chordHistory.isEmpty {
+                                if !micEngine.chordHistory.isEmpty || micEngine.hasRecordedAudio {
                                     Button("Save", systemImage: "square.and.arrow.down.fill") {
-                                        saveLiveSession()
+                                        Task { await saveLiveSession() }
                                     }
                                     .labelStyle(.iconOnly)
                                     .font(.caption.weight(.bold))
@@ -391,18 +417,22 @@ struct LiveMicView: View {
     private var sessionActionButtons: some View {
         HStack(spacing: 10) {
             ShadedGlassButton(
-                title: "Save Session",
+                title: "Save & Transcribe",
                 systemImage: "square.and.arrow.down.fill",
+                isEnabled: !isSavingSession,
                 accent: .bigNoteGold
             ) {
-                saveLiveSession()
+                Task { await saveLiveSession() }
             }
 
             ShadedGlassButton(
                 title: "Clear Roll",
                 systemImage: "trash",
+                isEnabled: !isSavingSession,
                 accent: .bigNoteCoral
             ) {
+                micEngine.stop()
+                micEngine.discardUnsavedRecording()
                 micEngine.chordHistory.removeAll()
                 micEngine.currentChord = nil
                 micEngine.currentBassPitchClass = nil
@@ -415,16 +445,20 @@ struct LiveMicView: View {
             ShadedGlassButton(
                 title: "Save",
                 systemImage: "square.and.arrow.down.fill",
+                isEnabled: !isSavingSession,
                 accent: .bigNoteGold
             ) {
-                saveLiveSession()
+                Task { await saveLiveSession() }
             }
 
             ShadedGlassButton(
                 title: "Clear",
                 systemImage: "trash",
+                isEnabled: !isSavingSession,
                 accent: .bigNoteCoral
             ) {
+                micEngine.stop()
+                micEngine.discardUnsavedRecording()
                 micEngine.chordHistory.removeAll()
                 micEngine.currentChord = nil
                 micEngine.currentBassPitchClass = nil
@@ -432,22 +466,99 @@ struct LiveMicView: View {
         }
     }
 
-    private func saveLiveSession() {
+    private func saveLiveSession() async {
         let items = micEngine.chordHistory
-        guard !items.isEmpty else { return }
+        guard !items.isEmpty || micEngine.hasRecordedAudio else { return }
 
-        micEngine.stop()
+        isSavingSession = true
+        saveProgress = 0.06
+        saveStage = "Saving live audio recording…"
+        defer { isSavingSession = false }
+
+        let recordedFileName = micEngine.finalizeRecordingFileName()
         let formatter = DateFormatter()
         formatter.dateFormat = "MMM d • h:mm a"
+        let title = "Live Jam • \(formatter.string(from: Date()))"
 
+        // Analyze the REAL recorded microphone WAV so every individual melody note,
+        // passing tone, arpeggio, beat, key, and waveform is captured faithfully!
+        if let fileName = recordedFileName {
+            let wavURL = SongAudioStorage.fileURL(for: fileName)
+            if let result = try? await analyzer.analyze(
+                url: wavURL,
+                extendedChords: extendedChords
+            ) { progress, stage in
+                Task { @MainActor in
+                    self.saveProgress = progress
+                    self.saveStage = stage
+                }
+            } {
+                let song = Song(
+                    title: title,
+                    artist: "Live Recording",
+                    duration: result.duration,
+                    bpm: result.bpm,
+                    timeSignatureNumerator: result.timeSignatureNumerator,
+                    detectedKeyRoot: result.keyRoot,
+                    detectedKeyIsMinor: result.keyIsMinor,
+                    sourceType: .liveMic,
+                    audioFileName: fileName,
+                    waveformSamples: result.waveformSamples,
+                    colorSeed: result.keyRoot.rawValue
+                )
+
+                for c in result.chords {
+                    song.chords.append(
+                        ChordEvent(
+                            startTime: c.startTime,
+                            endTime: c.endTime,
+                            barIndex: c.barIndex,
+                            beatInBar: c.beatInBar,
+                            symbol: c.symbol,
+                            confidence: c.confidence
+                        )
+                    )
+                }
+                for b in result.beats {
+                    song.beats.append(
+                        BeatMarker(
+                            timestamp: b.timestamp,
+                            barIndex: b.barIndex,
+                            beatInBar: b.beatInBar,
+                            isDownbeat: b.isDownbeat
+                        )
+                    )
+                }
+                for n in result.midiNotes {
+                    song.midiNotes.append(
+                        MidiNoteEvent(
+                            midiPitch: n.midiPitch,
+                            startTime: n.startTime,
+                            duration: n.duration,
+                            velocity: n.velocity,
+                            handRaw: n.handRaw
+                        )
+                    )
+                }
+
+                modelContext.insert(song)
+                try? modelContext.save()
+                onSavedSong(song)
+                return
+            }
+        }
+
+        // Fallback if no audio file was captured (e.g. simulator without audio input).
+        guard !items.isEmpty else { return }
         let song = Song(
-            title: "Live Jam • \(formatter.string(from: Date()))",
+            title: title,
             artist: "Live Microphone Capture",
             duration: max(4.0, (items.last?.timestamp ?? 4.0) + (items.last?.duration ?? 2.0)),
             bpm: 100,
             detectedKeyRoot: items.first?.symbol.root ?? .c,
             detectedKeyIsMinor: items.first?.symbol.quality.isMinorFamily ?? false,
             sourceType: .liveMic,
+            audioFileName: recordedFileName,
             colorSeed: (items.first?.symbol.root.rawValue ?? 0)
         )
 

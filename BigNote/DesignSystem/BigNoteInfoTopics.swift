@@ -6,6 +6,7 @@
 import SwiftUI
 
 enum BigNoteInfoTopic: String, CaseIterable, Sendable {
+    case library
     case chordGrid
     case smartCapo
     case stemMixer
@@ -19,6 +20,7 @@ enum BigNoteInfoTopic: String, CaseIterable, Sendable {
 
     var title: String {
         switch self {
+        case .library: "Getting Started"
         case .chordGrid: "Bar-Aligned Chord Grid"
         case .smartCapo: "Smart Capo & Tunings"
         case .stemMixer: "4-Stem Studio Mixer"
@@ -34,6 +36,7 @@ enum BigNoteInfoTopic: String, CaseIterable, Sendable {
 
     var icon: String {
         switch self {
+        case .library: "music.note.house.fill"
         case .chordGrid: "music.note.list"
         case .smartCapo: "guitars.fill"
         case .stemMixer: "slider.vertical.3"
@@ -49,6 +52,7 @@ enum BigNoteInfoTopic: String, CaseIterable, Sendable {
 
     var iconColor: Color {
         switch self {
+        case .library: .bigNoteCyan
         case .chordGrid: .bigNoteCyan
         case .smartCapo: .bigNoteGold
         case .stemMixer: .bigNoteViolet
@@ -64,6 +68,14 @@ enum BigNoteInfoTopic: String, CaseIterable, Sendable {
 
     var bodyText: String {
         switch self {
+        case .library:
+            """
+            **What it does:** Turns any recording, live instrument, or score into **chords**, **key**, **tempo**, and **playable sheet music**.
+
+            **How to use:** Pick any source in **Start a Song** — tap **Live Mic** to listen right now, **Import File** for audio/MIDI/XML, **YouTube & Web** to capture online tracks, or **Apple Music** for local songs.
+
+            **Tip:** Tap **Manage** on **Recordings** to delete unwanted tracks, or tap the **Recordings** header to collapse the grid. Want built-in sample tracks? Turn on **Demo Tracks** in **Studio**.
+            """
         case .chordGrid:
             """
             **What it does:** Organizes detected chords into **bars and beats** synchronized to the track's tempo.
@@ -106,11 +118,11 @@ enum BigNoteInfoTopic: String, CaseIterable, Sendable {
             """
         case .onlineBrowse:
             """
-            **What it does:** Lets you search **YouTube** or **SoundCloud** right inside BigNote, or paste a **Spotify** share link to auto-match it on YouTube.
+            **What it does:** Search **YouTube** or **SoundCloud** right inside BigNote, or paste a **Spotify** share link to match it on YouTube.
 
-            **How to use:** Navigate to any track and tap the floating **Analyze** capsule, or paste a song URL via **Match Link**.
+            **How to use:** Hit **Play** on the video, tap **Listen & Capture**, and let the song play while BigNote records and transcribes the real audio live. Tap **Finish** when you have the section (or full song) you want.
 
-            **Good to know:** Spotify blocks direct audio access, so BigNote resolves the track's title and artist and finds a matching stream automatically.
+            **Good to know:** iOS isolates web media streams, so live capture listens through your mic while playback stays on speaker—never fake chords. For direct digital audio, import any local file in **Library**.
             """
         case .practiceControls:
             """
