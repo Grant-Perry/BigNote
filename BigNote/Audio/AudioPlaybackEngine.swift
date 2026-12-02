@@ -23,17 +23,14 @@ final class AudioPlaybackEngine {
 
     var playbackRate: Float = 1.0 {
         didSet {
-            if isPlaying, audioFile != nil {
-                snapshotClockAnchor(usingRate: oldValue)
-            }
             timePitch.rate = playbackRate
-            updateTimePitchBypass()
+            syncTimePitchRoutingIfNeeded()
         }
     }
     var pitchShiftSemitones: Int = 0 {
         didSet {
             timePitch.pitch = Float(pitchShiftSemitones * 100)
-            updateTimePitchBypass()
+            syncTimePitchRoutingIfNeeded()
         }
     }
     var stemMixer = StemMixerState() {
@@ -67,6 +64,7 @@ final class AudioPlaybackEngine {
     private var audioFile: AVAudioFile?
     private var fileSampleRate: Double = 44_100
     private var isGraphBuilt = false
+    private var isTimePitchConnected = false
     private var tickerTask: Task<Void, Never>?
     private var prepareAudioTask: Task<Void, Never>?
     private var pendingPlayTask: Task<Void, Never>?
@@ -74,10 +72,8 @@ final class AudioPlaybackEngine {
     private var lastTriggeredBeatIndex: Int = -1
     private var clickBuffer: AVAudioPCMBuffer?
 
-    // Audible downstream clock state (immune to AVAudioPlayerNode / AVAudioUnitTimePitch upstream pull-ahead)
-    private var clockAnchorSongTime: Double = 0
-    private var clockAnchorHostSeconds: Double?
-    private var fallbackPlayStartHostSeconds: Double = 0
+    // Continuous hardware-sample-locked audible clock state (zero drift, zero upstream pull-ahead)
+    private var scheduledStartFrame: AVAudioFramePosition = 0
     private var lastTrueAudioTime: Double = 0
 
     // Symbolic MIDI Score playback tracking
@@ -150,8 +146,7 @@ final class AudioPlaybackEngine {
 
         currentTime = 0
         lastTrueAudioTime = 0
-        clockAnchorSongTime = 0
-        clockAnchorHostSeconds = nil
+        scheduledStartFrame = 0
         loopStart = nil
         loopEnd = nil
         isLoopEnabled = false
@@ -244,19 +239,22 @@ final class AudioPlaybackEngine {
         do {
             try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [.mixWithOthers])
             try AVAudioSession.sharedInstance().setActive(true)
-            if isGraphBuilt && !engine.isRunning {
-                try engine.start()
-            }
             let startFrom = max(0, min(max(0, duration - 0.05), lastTrueAudioTime))
             if let file = audioFile {
-                timePitch.reset()
-                updateTimePitchBypass()
+                if needsTimePitch != isTimePitchConnected {
+                    buildGraph(format: file.processingFormat)
+                }
+                if isGraphBuilt && !engine.isRunning {
+                    try engine.start()
+                }
+                if isTimePitchConnected {
+                    timePitch.reset()
+                }
                 schedule(file: file, fromSeconds: startFrom)
                 playerNode.prepare(withFrameCount: 4096)
                 playerNode.play()
-                clockAnchorSongTime = startFrom
-                clockAnchorHostSeconds = nil
-                fallbackPlayStartHostSeconds = nowHostSeconds()
+            } else if isGraphBuilt && !engine.isRunning {
+                try engine.start()
             }
             if pianoScoreVolume > 0.01 || !hasAudioTrack {
                 MidiScoreSynthEngine.shared.preset = pianoVoice
@@ -280,9 +278,10 @@ final class AudioPlaybackEngine {
         }
         if audioFile != nil {
             playerNode.stop()
-            timePitch.reset()
+            if isTimePitchConnected {
+                timePitch.reset()
+            }
         }
-        clockAnchorHostSeconds = nil
         MidiScoreSynthEngine.shared.allNotesOff()
         isPlaying = false
         tickerTask?.cancel()
@@ -294,13 +293,14 @@ final class AudioPlaybackEngine {
         pendingPlayTask = nil
         playerNode.stop()
         clickNode.stop()
-        timePitch.reset()
+        if isTimePitchConnected {
+            timePitch.reset()
+        }
         MidiScoreSynthEngine.shared.allNotesOff()
         isPlaying = false
         currentTime = 0
         lastTrueAudioTime = 0
-        clockAnchorSongTime = 0
-        clockAnchorHostSeconds = nil
+        scheduledStartFrame = 0
         lastTriggeredBeatIndex = -1
         nextScoreNoteIndex = 0
         tickerTask?.cancel()
@@ -321,15 +321,17 @@ final class AudioPlaybackEngine {
         guard let file = audioFile else { return }
         let wasPlaying = isPlaying
         playerNode.stop()
-        timePitch.reset()
-        clockAnchorSongTime = clamped
-        clockAnchorHostSeconds = nil
+        if isTimePitchConnected {
+            timePitch.reset()
+        }
+        scheduledStartFrame = AVAudioFramePosition(max(0, min(Double(file.length - 1), clamped * fileSampleRate)))
         if wasPlaying {
-            updateTimePitchBypass()
+            if isGraphBuilt && !engine.isRunning {
+                try? engine.start()
+            }
             schedule(file: file, fromSeconds: clamped)
             playerNode.prepare(withFrameCount: 4096)
             playerNode.play()
-            fallbackPlayStartHostSeconds = nowHostSeconds()
         }
     }
 
@@ -360,6 +362,10 @@ final class AudioPlaybackEngine {
 
     // MARK: - Audio Graph
 
+    private var needsTimePitch: Bool {
+        abs(playbackRate - 1.0) >= 0.001 || pitchShiftSemitones != 0
+    }
+
     private func buildGraph(format: AVAudioFormat) {
         if isGraphBuilt {
             engine.stop()
@@ -376,19 +382,49 @@ final class AudioPlaybackEngine {
             isGraphBuilt = true
         }
 
-        engine.connect(playerNode, to: timePitch, format: format)
-        engine.connect(timePitch, to: stemEQ, format: format)
+        if needsTimePitch {
+            engine.connect(playerNode, to: timePitch, format: format)
+            engine.connect(timePitch, to: stemEQ, format: format)
+            timePitch.bypass = false
+            isTimePitchConnected = true
+        } else {
+            // Disconnect AVAudioUnitTimePitch completely when at 1.0x & 0st: even bypassed,
+            // AVAudioUnitTimePitch pulls ~4096 frames (~93ms) ahead of outputNode.
+            engine.connect(playerNode, to: stemEQ, format: format)
+            isTimePitchConnected = false
+        }
         engine.connect(stemEQ, to: engine.mainMixerNode, format: format)
         if let clickFormat = clickBuffer?.format {
             engine.connect(clickNode, to: engine.mainMixerNode, format: clickFormat)
         }
         timePitch.rate = playbackRate
         timePitch.pitch = Float(pitchShiftSemitones * 100)
-        updateTimePitchBypass()
     }
 
-    private func updateTimePitchBypass() {
-        timePitch.bypass = abs(playbackRate - 1.0) < 0.001 && pitchShiftSemitones == 0
+    private func syncTimePitchRoutingIfNeeded() {
+        guard let file = audioFile else { return }
+        guard needsTimePitch != isTimePitchConnected else { return }
+        let wasPlaying = isPlaying
+        if wasPlaying {
+            updateCurrentTimeFromPlayer(allowAutoStop: false)
+            playerNode.stop()
+        }
+        buildGraph(format: file.processingFormat)
+        applyStemEQ()
+        if wasPlaying {
+            do {
+                try engine.start()
+                if isTimePitchConnected {
+                    timePitch.reset()
+                }
+                let resumeAt = max(0, min(max(0, duration - 0.05), lastTrueAudioTime))
+                schedule(file: file, fromSeconds: resumeAt)
+                playerNode.prepare(withFrameCount: 4096)
+                playerNode.play()
+            } catch {
+                isPlaying = false
+            }
+        }
     }
 
     private func ensureClickOnlyGraph() {
@@ -458,6 +494,7 @@ final class AudioPlaybackEngine {
     private func schedule(file: AVAudioFile, fromSeconds: Double) {
         let startFrame = AVAudioFramePosition(max(0, min(Double(file.length - 1), fromSeconds * fileSampleRate)))
         let remaining = AVAudioFrameCount(max(0, file.length - startFrame))
+        scheduledStartFrame = startFrame
         guard remaining > 0 else { return }
         playerNode.scheduleSegment(
             file,
@@ -473,20 +510,16 @@ final class AudioPlaybackEngine {
         AVAudioTime.seconds(forHostTime: mach_absolute_time())
     }
 
-    private func audibleOutputLatency() -> Double {
-        let sessionLatency = AVAudioSession.sharedInstance().outputLatency
-        let nodeLatency = engine.outputNode.presentationLatency
-        return max(0, min(1.0, max(sessionLatency, nodeLatency)))
-    }
-
-    private func snapshotClockAnchor(usingRate rate: Float) {
-        guard let anchorHost = clockAnchorHostSeconds else { return }
-        let nowHost = nowHostSeconds()
-        let hwLatency = audibleOutputLatency()
-        let elapsedReal = max(0, (nowHost - anchorHost) - hwLatency)
-        clockAnchorSongTime = min(duration, clockAnchorSongTime + elapsedReal * Double(rate))
-        clockAnchorHostSeconds = nowHost - hwLatency
-        lastTrueAudioTime = clockAnchorSongTime
+    private func totalAudibleOutputLatency() -> Double {
+        let session = AVAudioSession.sharedInstance()
+        let sessionLatency = session.outputLatency
+        let ioBuffer = session.ioBufferDuration
+        let nodePresentation = engine.outputNode.presentationLatency
+        let graphLatency = stemEQ.latency
+            + engine.mainMixerNode.latency
+            + engine.outputNode.latency
+            + (isTimePitchConnected ? timePitch.latency : 0)
+        return max(0, min(1.0, max(sessionLatency, nodePresentation) + ioBuffer + graphLatency))
     }
 
     private func startTicker() {
@@ -524,28 +557,31 @@ final class AudioPlaybackEngine {
         }
     }
 
-    /// Computes exact audible song time using the hardware-timestamped start of sample 0 minus actual
-    /// speaker/Bluetooth presentation latency, avoiding AVAudioPlayerNode & AVAudioUnitTimePitch pull-ahead.
+    /// Computes exact audible song time continuously from CoreAudio's rendered player sample counter
+    /// minus downstream graph, IO buffer, and speaker/Bluetooth output latency (zero startup jump, zero drift).
     private func updateCurrentTimeFromPlayer(allowAutoStop: Bool = true) {
-        let nowHost = nowHostSeconds()
-
-        if clockAnchorHostSeconds == nil {
-            let zeroPlayerTime = AVAudioTime(sampleTime: 0, atRate: fileSampleRate)
-            if let nodeTime = playerNode.nodeTime(forPlayerTime: zeroPlayerTime),
-               nodeTime.isHostTimeValid {
-                clockAnchorHostSeconds = AVAudioTime.seconds(forHostTime: nodeTime.hostTime)
-            } else if nowHost - fallbackPlayStartHostSeconds > 0.15 {
-                // Fallback if audio route doesn't report a valid hostTime (e.g. headless simulator).
-                clockAnchorHostSeconds = fallbackPlayStartHostSeconds
-            } else {
-                return
-            }
+        guard playerNode.isPlaying,
+              let nodeTime = playerNode.lastRenderTime,
+              nodeTime.isSampleTimeValid,
+              let playerTime = playerNode.playerTime(forNodeTime: nodeTime),
+              playerTime.isSampleTimeValid,
+              playerTime.sampleTime >= 0 else {
+            // Audio hardware hasn't rendered sample 0 yet (e.g., cold engine start or Bluetooth wake-up).
+            // Hold playhead cleanly at the scheduled start position instead of running ahead of the song.
+            return
         }
 
-        guard let anchorHost = clockAnchorHostSeconds else { return }
-        let hwLatency = audibleOutputLatency()
-        let elapsedReal = max(0, (nowHost - anchorHost) - hwLatency)
-        let trueAudioSec = clockAnchorSongTime + elapsedReal * Double(playbackRate)
+        let rate = max(1, fileSampleRate)
+        let renderedSongSec = Double(scheduledStartFrame + playerTime.sampleTime) / rate
+        let nowHost = nowHostSeconds()
+        let renderHost = nodeTime.isHostTimeValid ? AVAudioTime.seconds(forHostTime: nodeTime.hostTime) : nowHost
+        let hostDelta = max(-0.05, min(0.12, nowHost - renderHost))
+        let hwLatency = totalAudibleOutputLatency()
+        let timePitchPullAhead = isTimePitchConnected ? (4096.0 / rate) : 0.0
+
+        let rawAudibleSec = renderedSongSec - timePitchPullAhead + (hostDelta - hwLatency) * Double(playbackRate)
+        let scheduledStartSec = max(0, Double(scheduledStartFrame) / rate)
+        let trueAudioSec = max(scheduledStartSec, rawAudibleSec)
 
         if trueAudioSec >= duration - 0.03 {
             if allowAutoStop {

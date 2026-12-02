@@ -270,4 +270,46 @@ struct BigNoteTests {
         let c5Strikes = extracted.filter { $0.midiPitch == 72 }
         #expect(c5Strikes.count >= 2, "Expected repeated C5 strikes to split into separate notes")
     }
+
+    @Test func dpBeatTrackerAlignsLeadSilenceAndTracksTempoDriftWithoutDrifting() {
+        // Synthesize a 40s track with 1.10s leading silence and live tempo drift from 120 -> 125 BPM.
+        let sr = 22_050.0
+        let duration = 40.0
+        let total = Int(sr * duration)
+        var samples = Array(repeating: Float(0), count: total)
+        var trueBeats: [Double] = []
+
+        var t = 1.10
+        var beatIdx = 0
+        while t < duration - 0.2 {
+            trueBeats.append(t)
+            let curBPM = 120.0 + 5.0 * (t / duration)
+            let s = Int(t * sr)
+            let len = min(total - s, Int(0.14 * sr))
+            let isDown = (beatIdx % 4 == 0)
+            for n in 0..<len {
+                let dt = Double(n) / sr
+                let env = Float(exp(-dt * (isDown ? 18.0 : 30.0)))
+                samples[s + n] += Float(sin(2.0 * .pi * (isDown ? 85.0 : 210.0) * dt)) * env * (isDown ? 0.6 : 0.3)
+            }
+            t += 60.0 / curBPM
+            beatIdx += 1
+        }
+
+        let analysis = BeatAndKeyDetector.analyze(
+            samples: samples,
+            sampleRate: sr,
+            averageChroma: Array(repeating: 1.0 / 12.0, count: 12)
+        )
+
+        #expect(analysis.beats.count >= 60)
+        // First beat must NOT start 1-2 beats early during the 1.10s leading silence.
+        let firstBeat = analysis.beats.first?.timestamp ?? 0
+        #expect(abs(firstBeat - 1.10) < 0.06, "Expected first beat near 1.10s, got \(firstBeat)")
+
+        // Beat 50 (deep into the tempo-drifting track) must remain locked within 50ms of the real beat.
+        let targetBeat = trueBeats[50]
+        let nearestErr = analysis.beats.map { abs($0.timestamp - targetBeat) }.min() ?? 999
+        #expect(nearestErr < 0.05, "Expected DP beat tracker to stay locked within 50ms at beat 50, got \(nearestErr)s")
+    }
 }

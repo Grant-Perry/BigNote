@@ -31,7 +31,7 @@ nonisolated enum PlaybackAudioCache {
         let modTime = Int(((attrs?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0).rounded())
         let baseName = sourceURL.deletingPathExtension().lastPathComponent
         let sanitized = baseName.replacingOccurrences(of: "/", with: "_")
-        return cacheDirectoryURL.appendingPathComponent("\(sanitized)-\(size)-\(modTime).caf")
+        return cacheDirectoryURL.appendingPathComponent("\(sanitized)-\(size)-\(modTime)-v2.caf")
     }
 
     static func existingCachedPCMURL(for sourceURL: URL) -> URL? {
@@ -65,13 +65,17 @@ nonisolated enum PlaybackAudioCache {
             return sourceURL
         }
 
-        // Preserve native sample rate when valid (default 44.1 kHz) and output stereo Float32 PCM.
+        // Preserve native sample rate when valid (floor at 44.1 kHz so HE-AAC / SBR files keep full bandwidth).
         let nativeSampleRate: Double = await {
             guard let descriptions = try? await track.load(.formatDescriptions),
                   let first = descriptions.first,
                   let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(first)?.pointee,
                   asbd.mSampleRate >= 8_000, asbd.mSampleRate <= 192_000 else {
                 return 44_100.0
+            }
+            if asbd.mSampleRate < 32_000 {
+                // HE-AAC often advertises half-rate base ASBD (22.05 / 24 kHz); double it cleanly.
+                return min(96_000.0, asbd.mSampleRate * 2.0)
             }
             return asbd.mSampleRate
         }()

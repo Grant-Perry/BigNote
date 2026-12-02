@@ -26,6 +26,8 @@ struct ScrollingChordPianoRollView<LeadingControls: View>: View {
     var isFullScreenRoll: Bool = false
     /// Duration of one bar in seconds (keeps ~2.5–4 bars visible inside the viewport).
     var barDuration: Double = 2.4
+    /// Tracked downbeat timestamps so vertical bar lines lock to real audio downbeats instead of drifting.
+    var downbeatTimestamps: [Double] = []
     var visibleBars: Double = 3.0
     var rollHeight: CGFloat = 152
     var onToggleFullScreen: (() -> Void)?
@@ -298,24 +300,42 @@ struct ScrollingChordPianoRollView<LeadingControls: View>: View {
             Color.bigNoteWellTop.opacity(0.55)
 
             Canvas { ctx, size in
-                let barPx = CGFloat(barDuration) * pixelsPerSecond
-                guard barPx > 20 else { return }
-                var x: CGFloat = 0
-                var barNum = 1
-                while x < size.width {
-                    var line = Path()
-                    line.move(to: CGPoint(x: x, y: 0))
-                    line.addLine(to: CGPoint(x: x, y: size.height))
-                    ctx.stroke(line, with: .color(Color.white.opacity(0.08)), lineWidth: 1)
+                if !downbeatTimestamps.isEmpty {
+                    for (idx, ts) in downbeatTimestamps.enumerated() {
+                        let x = CGFloat(ts) * pixelsPerSecond
+                        guard x >= 0, x < size.width else { continue }
+                        var line = Path()
+                        line.move(to: CGPoint(x: x, y: 0))
+                        line.addLine(to: CGPoint(x: x, y: size.height))
+                        ctx.stroke(line, with: .color(Color.white.opacity(0.09)), lineWidth: 1)
 
-                    if segments.isEmpty {
-                        let lbl = Text("Bar \(barNum)")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(Color.white.opacity(0.25))
-                        ctx.draw(lbl, at: CGPoint(x: x + 22, y: 14))
+                        if segments.isEmpty {
+                            let lbl = Text("Bar \(idx + 1)")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(Color.white.opacity(0.25))
+                            ctx.draw(lbl, at: CGPoint(x: x + 22, y: 14))
+                        }
                     }
-                    x += barPx
-                    barNum += 1
+                } else {
+                    let barPx = CGFloat(barDuration) * pixelsPerSecond
+                    guard barPx > 20 else { return }
+                    var x: CGFloat = 0
+                    var barNum = 1
+                    while x < size.width {
+                        var line = Path()
+                        line.move(to: CGPoint(x: x, y: 0))
+                        line.addLine(to: CGPoint(x: x, y: size.height))
+                        ctx.stroke(line, with: .color(Color.white.opacity(0.08)), lineWidth: 1)
+
+                        if segments.isEmpty {
+                            let lbl = Text("Bar \(barNum)")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(Color.white.opacity(0.25))
+                            ctx.draw(lbl, at: CGPoint(x: x + 22, y: 14))
+                        }
+                        x += barPx
+                        barNum += 1
+                    }
                 }
             }
 
@@ -329,10 +349,17 @@ struct ScrollingChordPianoRollView<LeadingControls: View>: View {
                 }
                 .padding(.horizontal, 14)
             } else {
-                ForEach(segments) { seg in
+                ForEach(Array(segments.enumerated()), id: \.element.id) { idx, seg in
                     let x = CGFloat(seg.startTime) * pixelsPerSecond
-                    let rawWidth = CGFloat(max(0.45, seg.endTime - seg.startTime)) * pixelsPerSecond
-                    let blockWidth = max(minCardWidth, rawWidth - 6)
+                    let rawWidth = CGFloat(max(0.35, seg.endTime - seg.startTime)) * pixelsPerSecond
+                    let maxAllowedWidth: CGFloat = {
+                        if idx + 1 < segments.count {
+                            let nextX = CGFloat(segments[idx + 1].startTime) * pixelsPerSecond
+                            return max(38, nextX - x - 4)
+                        }
+                        return max(minCardWidth, rawWidth - 6)
+                    }()
+                    let blockWidth = min(maxAllowedWidth, max(minCardWidth, rawWidth - 6))
                     let isActive = seg.id == activeSegmentID
                     let accent = BigNotePalette.accent(forPitchClass: seg.symbol.root.rawValue)
                     let topText = seg.symbol.root.displayName(preferFlats: preferFlats) + seg.symbol.quality.displaySuffix
@@ -424,15 +451,26 @@ struct ScrollingChordPianoRollView<LeadingControls: View>: View {
                 }
             }
 
-            let barPx = CGFloat(barDuration) * pixelsPerSecond
-            if barPx > 20 {
-                var bx: CGFloat = 0
-                while bx < size.width {
+            if !downbeatTimestamps.isEmpty {
+                for ts in downbeatTimestamps {
+                    let bx = CGFloat(ts) * pixelsPerSecond
+                    guard bx >= 0, bx < size.width else { continue }
                     var barLine = Path()
                     barLine.move(to: CGPoint(x: bx, y: 0))
                     barLine.addLine(to: CGPoint(x: bx, y: size.height))
-                    ctx.stroke(barLine, with: .color(Color.white.opacity(0.08)), lineWidth: 0.8)
-                    bx += barPx
+                    ctx.stroke(barLine, with: .color(Color.white.opacity(0.09)), lineWidth: 0.8)
+                }
+            } else {
+                let barPx = CGFloat(barDuration) * pixelsPerSecond
+                if barPx > 20 {
+                    var bx: CGFloat = 0
+                    while bx < size.width {
+                        var barLine = Path()
+                        barLine.move(to: CGPoint(x: bx, y: 0))
+                        barLine.addLine(to: CGPoint(x: bx, y: size.height))
+                        ctx.stroke(barLine, with: .color(Color.white.opacity(0.08)), lineWidth: 0.8)
+                        bx += barPx
+                    }
                 }
             }
 
@@ -493,6 +531,7 @@ extension ScrollingChordPianoRollView where LeadingControls == EmptyView {
         isLandscape: Bool = false,
         isFullScreenRoll: Bool = false,
         barDuration: Double = 2.4,
+        downbeatTimestamps: [Double] = [],
         visibleBars: Double = 3.0,
         rollHeight: CGFloat = 152,
         onToggleFullScreen: (() -> Void)? = nil,
@@ -508,6 +547,7 @@ extension ScrollingChordPianoRollView where LeadingControls == EmptyView {
         self.isLandscape = isLandscape
         self.isFullScreenRoll = isFullScreenRoll
         self.barDuration = barDuration
+        self.downbeatTimestamps = downbeatTimestamps
         self.visibleBars = visibleBars
         self.rollHeight = rollHeight
         self.onToggleFullScreen = onToggleFullScreen

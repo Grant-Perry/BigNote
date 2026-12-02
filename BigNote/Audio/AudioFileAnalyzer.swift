@@ -186,46 +186,71 @@ actor AudioFileAnalyzer {
         sampleRate: Double,
         extendedChords: Bool
     ) -> [AnalyzedChordSegment] {
-        // Group beats into 2-beat (half-bar) windows for responsive chord changes, then merge identical adjacent chords.
+        // Analyze every individual DP-tracked beat so chord changes lock tightly to the real onset,
+        // then smooth isolated 1-beat melody glitches and merge identical adjacent beats within a bar.
         var windows: [(start: Double, end: Double, bar: Int, beat: Int)] = []
 
         if beats.count >= 2 {
-            var idx = 0
-            while idx < beats.count {
+            for idx in 0..<beats.count {
                 let start = beats[idx].timestamp
-                let nextIdx = min(beats.count - 1, idx + 2)
-                let end = (idx + 2 < beats.count) ? beats[nextIdx].timestamp : duration
-                if end > start + 0.15 {
+                let end = (idx + 1 < beats.count) ? beats[idx + 1].timestamp : duration
+                if end > start + 0.12 {
                     windows.append((start, end, beats[idx].barIndex, beats[idx].beatInBar))
                 }
-                idx += 2
             }
         } else {
-            // Fallback 1.5s windows if track is arrhythmic / ambient.
+            // Fallback 0.75s windows if track is arrhythmic / ambient.
             var t = 0.0
             var bar = 1
-            while t < duration - 0.2 {
-                windows.append((t, min(duration, t + 1.5), bar, 1))
-                t += 1.5
-                bar += 1
+            var beat = 1
+            while t < duration - 0.15 {
+                windows.append((t, min(duration, t + 0.75), bar, beat))
+                t += 0.75
+                beat += 1
+                if beat > 4 {
+                    beat = 1
+                    bar += 1
+                }
             }
         }
 
+        let silenceHop = max(256, Int(sampleRate * 0.025)) // 25ms silence trim resolution
         var rawSegments: [AnalyzedChordSegment] = []
+
         for win in windows {
-            let sIdx = max(0, Int(win.start * sampleRate))
+            var sIdx = max(0, Int(win.start * sampleRate))
             let eIdx = min(samples.count, Int(win.end * sampleRate))
             guard eIdx - sIdx >= 1024 else { continue }
 
-            // Average chromagram over up to 3 sub-frames inside the window for stability.
-            let subCount = min(3, max(1, (eIdx - sIdx) / 4096))
+            // Trim leading silence inside this beat (prevents Chord #1 or post-break chords
+            // from starting 1-2 beats early during dead silence).
+            var trimmedStart = win.start
+            if rawSegments.isEmpty || (win.start - (rawSegments.last?.endTime ?? 0)) > 0.25 {
+                while sIdx + silenceHop < eIdx - 1024 {
+                    var ms: Float = 0
+                    samples.withUnsafeBufferPointer { ptr in
+                        vDSP_measqv(ptr.baseAddress! + sIdx, 1, &ms, vDSP_Length(silenceHop))
+                    }
+                    if sqrt(ms) >= 0.005 { break }
+                    sIdx += silenceHop
+                }
+                trimmedStart = Double(sIdx) / sampleRate
+            }
+            guard eIdx - sIdx >= 1024, win.end > trimmedStart + 0.10 else { continue }
+
+            // Sample up to 3 evenly spaced sub-frames across the full audible beat.
+            let winLen = eIdx - sIdx
+            let subSize = min(4096, winLen)
+            let subCount = min(3, max(1, winLen / max(1, subSize / 2)))
+            let maxOffset = max(0, winLen - subSize)
             var avgChroma = Array(repeating: Float(0), count: 12)
             var bassVotes: [PitchClass: Float] = [:]
             var maxRMS: Float = 0
 
             for k in 0..<subCount {
-                let subStart = sIdx + (k * max(0, (eIdx - sIdx - 4096))) / max(1, subCount)
-                let subEnd = min(eIdx, subStart + 4096)
+                let subOffset = subCount > 1 ? (k * maxOffset) / (subCount - 1) : 0
+                let subStart = sIdx + subOffset
+                let subEnd = min(eIdx, subStart + subSize)
                 let slice = Array(samples[subStart..<subEnd])
                 let frame = ChromaAnalyzer.analyzeFrame(samples: slice, sampleRate: sampleRate, fftSize: 4096)
                 for b in 0..<12 { avgChroma[b] += frame.chroma[b] }
@@ -264,7 +289,7 @@ actor AudioFileAnalyzer {
             if let symbol = estimate.symbol {
                 rawSegments.append(
                     AnalyzedChordSegment(
-                        startTime: win.start,
+                        startTime: trimmedStart,
                         endTime: win.end,
                         barIndex: win.bar,
                         beatInBar: win.beat,
@@ -275,7 +300,30 @@ actor AudioFileAnalyzer {
             }
         }
 
-        // Merge consecutive identical chords into clean bar-length tiles (max 1 bar per tile so visual pacing stays lively).
+        // Smooth isolated 1-beat glitches (A -> weak B -> A) caused by passing melody notes.
+        if rawSegments.count >= 3 {
+            for i in 1..<(rawSegments.count - 1) {
+                let prev = rawSegments[i - 1]
+                let cur = rawSegments[i]
+                let next = rawSegments[i + 1]
+                if prev.symbol == next.symbol,
+                   cur.symbol != prev.symbol,
+                   (cur.endTime - cur.startTime) < 0.9,
+                   cur.confidence < max(prev.confidence, next.confidence) + 0.12 {
+                    rawSegments[i] = AnalyzedChordSegment(
+                        startTime: cur.startTime,
+                        endTime: cur.endTime,
+                        barIndex: cur.barIndex,
+                        beatInBar: cur.beatInBar,
+                        symbol: prev.symbol,
+                        confidence: (prev.confidence + next.confidence) * 0.5
+                    )
+                }
+            }
+        }
+
+        // Merge consecutive identical chords within the same bar so visual pacing stays crisp
+        // while preserving exact mid-bar chord changes (beat 2, 3, or 4).
         var merged: [AnalyzedChordSegment] = []
         for seg in rawSegments {
             if let last = merged.last,

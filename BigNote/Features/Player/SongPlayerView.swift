@@ -32,6 +32,7 @@ struct SongPlayerView: View {
 
     @AppStorage("bignote.preferFlats") private var preferFlats = false
     @AppStorage("bignote.leftHanded") private var isLeftHanded = false
+    @AppStorage("bignote.extendedChords") private var extendedChords = true
     @AppStorage(InstrumentPreferences.storageKey) private var enabledInstrumentsRaw = InstrumentPreferences.defaultRawValue
     @AppStorage(InstrumentPreferences.defaultInstrumentKey) private var defaultInstrumentRaw = InstrumentType.piano.rawValue
     @AppStorage(PianoVoicePreset.storageKey) private var defaultPianoVoiceRaw = PianoVoicePreset.concertGrand.rawValue
@@ -45,8 +46,11 @@ struct SongPlayerView: View {
     @State private var showScoreEditor = false
     @State private var showExportSheet = false
     @State private var isTranscribingLyrics = false
+    @State private var isReanalyzing = false
     @State private var cachedScore: QuantizedPianoScore?
     @State private var scoreRevision = 0
+
+    private let analyzer = AudioFileAnalyzer()
 
     private var sortedChords: [ChordEvent] { song.sortedChords }
     private var sortedBeats: [BeatMarker] { song.sortedBeats }
@@ -55,6 +59,17 @@ struct SongPlayerView: View {
 
     private var activeChordEvent: ChordEvent? {
         sortedChords.last(where: { $0.startTime <= player.currentTime + 0.015 }) ?? sortedChords.first
+    }
+
+    private var activeRollSegmentID: UUID? {
+        if player.isPlaying, let first = sortedChords.first, player.currentTime + 0.015 < first.startTime {
+            return nil
+        }
+        return activeChordEvent?.id
+    }
+
+    private var canReanalyzeAudio: Bool {
+        song.audioFileURL != nil && song.sourceType != .studioDemo
     }
 
     private var nextChordSymbol: ChordSymbol? {
@@ -133,6 +148,23 @@ struct SongPlayerView: View {
         .toolbar(.hidden, for: .tabBar)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
+                if canReanalyzeAudio {
+                    Button {
+                        Task { await reanalyzeSongTiming() }
+                    } label: {
+                        if isReanalyzing {
+                            ProgressView()
+                                .controlSize(.small)
+                                .tint(.bigNoteCyan)
+                        } else {
+                            Image(systemName: "arrow.trianglehead.2.clockwise")
+                                .foregroundStyle(Color.bigNoteCyan)
+                        }
+                    }
+                    .disabled(isReanalyzing)
+                    .accessibilityLabel("Re-analyze Timing and Chords")
+                }
+
                 Button {
                     song.isFavorite.toggle()
                     try? modelContext.save()
@@ -387,16 +419,18 @@ struct SongPlayerView: View {
         switch activeTab {
         case .stage:
             let songBarDuration = (60.0 / max(45.0, song.bpm)) * Double(max(1, song.timeSignatureNumerator))
+            let downbeats = sortedBeats.filter(\.isDownbeat).map(\.timestamp)
             ScrollingChordPianoRollView(
                 segments: rollSegments,
                 currentTime: player.currentTime,
                 totalDuration: max(song.duration, player.duration),
-                activeSegmentID: activeChordEvent?.id,
+                activeSegmentID: activeRollSegmentID,
                 preferFlats: preferFlats,
                 isLiveMode: false,
                 isLandscape: isLandscape,
                 isFullScreenRoll: isLandscape && isLeftPanelCollapsed,
                 barDuration: songBarDuration,
+                downbeatTimestamps: downbeats,
                 visibleBars: (isLandscape && isLeftPanelCollapsed) ? 4.0 : (isLandscape ? 3.5 : 2.8),
                 rollHeight: (isLandscape && isLeftPanelCollapsed) ? max(165, availableHeight - 210) : (isLandscape ? 148 : 138),
                 onToggleFullScreen: isLandscape ? {
@@ -566,6 +600,80 @@ struct SongPlayerView: View {
             player.loopStart = start
             player.loopEnd = max(start + 1.5, end)
             player.isLoopEnabled = true
+        }
+    }
+
+    private func reanalyzeSongTiming() async {
+        guard let url = song.audioFileURL, !isReanalyzing else { return }
+        let wasPlaying = player.isPlaying
+        player.stop()
+        isReanalyzing = true
+        defer { isReanalyzing = false }
+
+        do {
+            let result = try await analyzer.analyze(url: url, extendedChords: extendedChords)
+            for oldChord in song.chords { modelContext.delete(oldChord) }
+            for oldBeat in song.beats { modelContext.delete(oldBeat) }
+            for oldNote in song.midiNotes { modelContext.delete(oldNote) }
+            song.chords.removeAll()
+            song.beats.removeAll()
+            song.midiNotes.removeAll()
+
+            song.duration = result.duration
+            song.bpm = result.bpm
+            song.timeSignatureNumerator = result.timeSignatureNumerator
+            song.detectedKeyRoot = result.keyRoot
+            song.detectedKeyIsMinor = result.keyIsMinor
+            song.waveformSamples = result.waveformSamples
+
+            for c in result.chords {
+                song.chords.append(
+                    ChordEvent(
+                        startTime: c.startTime,
+                        endTime: c.endTime,
+                        barIndex: c.barIndex,
+                        beatInBar: c.beatInBar,
+                        symbol: c.symbol,
+                        confidence: c.confidence
+                    )
+                )
+            }
+            for b in result.beats {
+                song.beats.append(
+                    BeatMarker(
+                        timestamp: b.timestamp,
+                        barIndex: b.barIndex,
+                        beatInBar: b.beatInBar,
+                        isDownbeat: b.isDownbeat
+                    )
+                )
+            }
+            for n in result.midiNotes {
+                song.midiNotes.append(
+                    MidiNoteEvent(
+                        midiPitch: n.midiPitch,
+                        startTime: n.startTime,
+                        duration: n.duration,
+                        velocity: n.velocity,
+                        handRaw: n.handRaw
+                    )
+                )
+            }
+
+            try? modelContext.save()
+            let rebuilt = buildQuantizedScore()
+            cachedScore = rebuilt
+            player.load(
+                url: url,
+                fallbackDuration: max(song.duration, rebuilt.totalDuration),
+                beats: sortedBeats.map(\.timestamp),
+                scoreNotes: rebuilt.playableNotes
+            )
+            if wasPlaying {
+                player.play()
+            }
+        } catch {
+            // Leave existing analysis untouched if re-analysis fails.
         }
     }
 
