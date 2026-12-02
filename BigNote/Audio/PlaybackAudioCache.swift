@@ -121,30 +121,42 @@ nonisolated enum PlaybackAudioCache {
             let bytesPerFrame = channelCount * MemoryLayout<Float>.size
             while reader.status == .reading {
                 try Task.checkCancellation()
-                guard let sampleBuffer = output.copyNextSampleBuffer() else { break }
-                guard let blockBuffer = CMSampleBufferGetDataBuffer(sampleBuffer) else { continue }
+                var finishedReading = false
+                try autoreleasepool {
+                    guard let sampleBuffer = output.copyNextSampleBuffer() else {
+                        finishedReading = true
+                        return
+                    }
+                    guard let blockBuffer = CMSampleBufferGetDataBuffer(sampleBuffer) else { return }
 
-                let byteLength = CMBlockBufferGetDataLength(blockBuffer)
-                let frameCount = byteLength / bytesPerFrame
-                guard frameCount > 0,
-                      let pcmBuffer = AVAudioPCMBuffer(
-                          pcmFormat: interleavedFormat,
-                          frameCapacity: AVAudioFrameCount(frameCount)
-                      ) else {
-                    continue
-                }
-                pcmBuffer.frameLength = AVAudioFrameCount(frameCount)
-                if let mData = pcmBuffer.mutableAudioBufferList.pointee.mBuffers.mData {
+                    let byteLength = CMBlockBufferGetDataLength(blockBuffer)
+                    let frameCount = byteLength / bytesPerFrame
+                    let copyBytes = frameCount * bytesPerFrame
+                    guard frameCount > 0,
+                          copyBytes > 0,
+                          let pcmBuffer = AVAudioPCMBuffer(
+                              pcmFormat: interleavedFormat,
+                              frameCapacity: AVAudioFrameCount(frameCount)
+                          ) else {
+                        return
+                    }
+                    pcmBuffer.frameLength = AVAudioFrameCount(frameCount)
+                    let audioBuffer = pcmBuffer.mutableAudioBufferList.pointee.mBuffers
+                    guard let mData = audioBuffer.mData,
+                          Int(audioBuffer.mDataByteSize) >= copyBytes else {
+                        return
+                    }
                     let status = CMBlockBufferCopyDataBytes(
                         blockBuffer,
                         atOffset: 0,
-                        dataLength: byteLength,
+                        dataLength: copyBytes,
                         destination: mData
                     )
                     if status == kCMBlockBufferNoErr {
                         try outFile.write(from: pcmBuffer)
                     }
                 }
+                if finishedReading { break }
             }
         }
 

@@ -119,12 +119,12 @@ final class AudioPlaybackEngine {
                 let sourceURL = url
                 let fallbackDur = fallbackDuration
                 prepareAudioTask = Task { [weak self] in
-                    let resolvedURL = (try? await PlaybackAudioCache.ensurePCMFile(for: sourceURL)) ?? sourceURL
+                    let resolvedURL = await Task.detached(priority: .userInitiated) {
+                        (try? await PlaybackAudioCache.ensurePCMFile(for: sourceURL)) ?? sourceURL
+                    }.value
                     guard !Task.isCancelled else { return }
-                    await MainActor.run {
-                        guard let self, self.loadedMediaURL == sourceURL else { return }
-                        self.configureAudioFile(at: resolvedURL, fallbackDuration: fallbackDur, originalURL: sourceURL)
-                    }
+                    guard let self, self.loadedMediaURL == sourceURL else { return }
+                    self.configureAudioFile(at: resolvedURL, fallbackDuration: fallbackDur, originalURL: sourceURL)
                 }
             }
 
@@ -275,8 +275,10 @@ final class AudioPlaybackEngine {
     func pause() {
         pendingPlayTask?.cancel()
         pendingPlayTask = nil
+        if audioFile != nil, isPlaying {
+            updateCurrentTimeFromPlayer(allowAutoStop: false)
+        }
         if audioFile != nil {
-            updateCurrentTimeFromPlayer()
             playerNode.stop()
             timePitch.reset()
         }
@@ -514,10 +516,7 @@ final class AudioPlaybackEngine {
             if isLoopEnabled, let start = loopStart {
                 seek(to: start)
             } else {
-                currentTime = duration
-                pause()
-                currentTime = 0
-                lastTrueAudioTime = 0
+                stop()
             }
         } else {
             currentTime = nextTime
@@ -527,7 +526,7 @@ final class AudioPlaybackEngine {
 
     /// Computes exact audible song time using the hardware-timestamped start of sample 0 minus actual
     /// speaker/Bluetooth presentation latency, avoiding AVAudioPlayerNode & AVAudioUnitTimePitch pull-ahead.
-    private func updateCurrentTimeFromPlayer() {
+    private func updateCurrentTimeFromPlayer(allowAutoStop: Bool = true) {
         let nowHost = nowHostSeconds()
 
         if clockAnchorHostSeconds == nil {
@@ -549,14 +548,15 @@ final class AudioPlaybackEngine {
         let trueAudioSec = clockAnchorSongTime + elapsedReal * Double(playbackRate)
 
         if trueAudioSec >= duration - 0.03 {
-            if isLoopEnabled, let start = loopStart {
-                seek(to: start)
+            if allowAutoStop {
+                if isLoopEnabled, let start = loopStart {
+                    seek(to: start)
+                } else {
+                    stop()
+                }
             } else {
-                lastTrueAudioTime = duration
-                currentTime = duration
-                pause()
-                currentTime = 0
-                lastTrueAudioTime = 0
+                lastTrueAudioTime = max(0, duration)
+                currentTime = max(0, duration)
             }
         } else {
             lastTrueAudioTime = max(0, trueAudioSec)
