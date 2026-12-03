@@ -48,8 +48,12 @@ actor AudioFileAnalyzer {
         progress: (@Sendable (Double, String) -> Void)? = nil
     ) async throws -> SongAnalysisResult {
         progress?(0.08, "Decoding audio track…")
-        let (samples, sampleRate) = try await decodeMonoPCM(from: url, targetSampleRate: 22_050)
-        guard !samples.isEmpty else { throw AudioAnalysisError.emptyAudio }
+        let (rawSamples, sampleRate) = try await decodeMonoPCM(from: url, targetSampleRate: 22_050)
+        guard !rawSamples.isEmpty else { throw AudioAnalysisError.emptyAudio }
+
+        // Normalize quiet live microphone recordings (up to +24 dB) so beat, chord, and MIDI
+        // detectors analyze soft room captures with the same fidelity as studio files.
+        let samples = normalizeQuietRecording(rawSamples)
 
         let duration = Double(samples.count) / sampleRate
         progress?(0.26, "Building waveform & spectrum…")
@@ -109,6 +113,17 @@ actor AudioFileAnalyzer {
     }
 
     // MARK: - Helpers
+
+    private func normalizeQuietRecording(_ input: [Float]) -> [Float] {
+        guard !input.isEmpty else { return input }
+        var peak: Float = 0
+        vDSP_maxmgv(input, 1, &peak, vDSP_Length(input.count))
+        guard peak > 0.0004, peak < 0.45 else { return input }
+        var gain = min(16.0, 0.85 / peak)
+        var out = Array(repeating: Float(0), count: input.count)
+        vDSP_vsmul(input, 1, &gain, &out, 1, vDSP_Length(input.count))
+        return out
+    }
 
     private func decodeMonoPCM(from url: URL, targetSampleRate: Double) async throws -> ([Float], Double) {
         let asset = AVURLAsset(url: url)

@@ -14,6 +14,7 @@ nonisolated struct ChromaFrameResult: Sendable {
     let bassStrength: Float
     let activeMidiNotes: [Int]
     let rmsEnergy: Float
+    var spectralFlatness: Float = 0
 }
 
 nonisolated struct ChordEstimate: Sendable, Hashable {
@@ -37,11 +38,23 @@ nonisolated enum ChromaAnalyzer {
             return emptyFrame
         }
 
-        // Compute RMS energy.
+        // Window actual input samples, remove DC offset before RMS + FFT so mic bias / sub-sonic drift
+        // never inflates RMS or blinds peak picking, then zero-pad to fftSize (8192) for crisp low-end resolution.
+        let n = max(4096, fftSize)
+        let log2n = vDSP_Length(log2(Double(n)))
+        let inputLen = min(samples.count, n)
+        var windowedInput = Array(samples.prefix(inputLen))
+
+        var meanVal: Float = 0
+        vDSP_meanv(windowedInput, 1, &meanVal, vDSP_Length(inputLen))
+        var negMean = -meanVal
+        vDSP_vsadd(windowedInput, 1, &negMean, &windowedInput, 1, vDSP_Length(inputLen))
+
+        // Compute AC RMS energy after DC removal.
         var meanSquare: Float = 0
-        vDSP_measqv(samples, 1, &meanSquare, vDSP_Length(samples.count))
+        vDSP_measqv(windowedInput, 1, &meanSquare, vDSP_Length(inputLen))
         let rms = sqrt(meanSquare)
-        if rms < 0.0025 {
+        if rms < 0.00035 {
             return ChromaFrameResult(
                 chroma: Array(repeating: 0, count: 12),
                 peakNormalizedChroma: Array(repeating: 0, count: 12),
@@ -53,11 +66,6 @@ nonisolated enum ChromaAnalyzer {
             )
         }
 
-        // Window actual input samples, then zero-pad to fftSize (8192) for crisp low-end frequency resolution.
-        let n = max(4096, fftSize)
-        let log2n = vDSP_Length(log2(Double(n)))
-        let inputLen = min(samples.count, n)
-        var windowedInput = Array(samples.prefix(inputLen))
         var window = Array(repeating: Float(0), count: inputLen)
         vDSP_hann_window(&window, vDSP_Length(inputLen), Int32(vDSP_HANN_NORM))
         vDSP_vmul(windowedInput, 1, window, 1, &windowedInput, 1, vDSP_Length(inputLen))
@@ -93,17 +101,37 @@ nonisolated enum ChromaAnalyzer {
         var count32 = Int32(halfN)
         vvsqrtf(&mags, magSq, &count32)
 
-        var maxMag: Float = 0
-        vDSP_maxv(mags, 1, &maxMag, vDSP_Length(halfN))
-        guard maxMag > 1e-4 else { return emptyFrame }
-
         let binHz = sampleRate / Double(n)
+        let minBin = max(2, Int(ceil(42.0 / binHz)))
+        let maxBin = min(halfN - 3, Int(floor(2200.0 / binHz)))
+        guard minBin < maxBin else { return emptyFrame }
+
+        // Compute maxMag and Wiener spectral flatness strictly inside the musical pitch band (42 Hz – 2200 Hz)
+        // so DC offset, sub-40Hz room rumble, and >2.2kHz cymbal hiss never drown out musical peaks,
+        // and broadband non-tonal room noise is cleanly rejected even at sensitive RMS thresholds.
+        let bandCount = maxBin - minBin + 1
+        var maxMag: Float = 0
+        var arithMean: Float = 0
+        mags.withUnsafeBufferPointer { ptr in
+            let base = ptr.baseAddress! + minBin
+            vDSP_maxv(base, 1, &maxMag, vDSP_Length(bandCount))
+            vDSP_meanv(base, 1, &arithMean, vDSP_Length(bandCount))
+        }
+        guard maxMag > 1e-5, arithMean > 1e-7 else { return emptyFrame }
+
+        var logSum: Double = 0
+        for bin in minBin...maxBin {
+            logSum += log(Double(max(mags[bin], 1e-9)))
+        }
+        let geoMean = Float(exp(logSum / Double(bandCount)))
+        let spectralFlatness = min(1.0, max(0.0, geoMean / arithMean))
+
         var rawChroma = Array(repeating: Float(0), count: 12)
         var midiStrengths: [Int: Float] = [:]
 
         // Extract local spectral peaks only (dramatically cuts broadband noise & spectral leakage).
-        let peakFloor = maxMag * 0.045
-        for bin in 2..<(halfN - 2) {
+        let peakFloor = maxMag * 0.032
+        for bin in minBin...maxBin {
             let m = mags[bin]
             guard m >= peakFloor, m >= mags[bin - 1], m >= mags[bin + 1] else { continue }
 
@@ -190,7 +218,8 @@ nonisolated enum ChromaAnalyzer {
             bassMidiNote: bassMidi,
             bassStrength: bassStrength,
             activeMidiNotes: activeNotes,
-            rmsEnergy: rms
+            rmsEnergy: rms,
+            spectralFlatness: spectralFlatness
         )
     }
 
@@ -200,7 +229,7 @@ nonisolated enum ChromaAnalyzer {
         frame: ChromaFrameResult,
         extendedVocabulary: Bool = true
     ) -> ChordEstimate {
-        guard frame.rmsEnergy >= 0.003 else {
+        guard frame.rmsEnergy >= 0.0004, frame.spectralFlatness <= 0.56 else {
             return ChordEstimate(
                 symbol: nil,
                 bassPitchClass: nil,
@@ -212,8 +241,23 @@ nonisolated enum ChromaAnalyzer {
         }
 
         let peak = frame.peakNormalizedChroma
-        let activePCs = (0..<12).filter { peak[$0] >= 0.24 }
+        let activePCs = (0..<12).filter { peak[$0] >= 0.22 }
         guard !activePCs.isEmpty else {
+            return ChordEstimate(
+                symbol: nil,
+                bassPitchClass: frame.bassPitchClass,
+                bassMidiNote: frame.bassMidiNote,
+                activeMidiNotes: frame.activeMidiNotes,
+                confidence: 0,
+                chroma: frame.chroma
+            )
+        }
+
+        // Tonality guard: reject flat broadband room hiss / percussion bursts where energy spreads
+        // evenly across all 12 pitch classes, while easily passing 2–5 note chords + melody tones.
+        let sortedSq = frame.chroma.map { $0 * $0 }.sorted(by: >)
+        let top5Energy = sortedSq.prefix(5).reduce(0, +)
+        guard top5Energy >= 0.62 else {
             return ChordEstimate(
                 symbol: nil,
                 bassPitchClass: frame.bassPitchClass,
@@ -231,12 +275,12 @@ nonisolated enum ChromaAnalyzer {
         var secondScore: Float = -Float.infinity
 
         for root in PitchClass.allCases {
-            // Root must have real acoustic presence unless it's a rootless inversion (still needs >= 0.22).
+            // Root must have real acoustic presence, while tolerating a louder lead vocal / melody note.
             let rootEnergy = peak[root.rawValue]
-            guard rootEnergy >= 0.22 else { continue }
+            guard rootEnergy >= 0.15 else { continue }
 
             for quality in qualities {
-                // Hard gate: every defining interval of an extended/altered quality must actually be sounding!
+                // Hard gate: defining intervals of extended/altered qualities must actually be sounding.
                 guard passesDefiningToneGate(root: root, quality: quality, peak: peak) else {
                     continue
                 }
@@ -303,7 +347,7 @@ nonisolated enum ChromaAnalyzer {
             }
         }
 
-        guard bestScore > 0.36 else {
+        guard bestScore > 0.25 else {
             return ChordEstimate(
                 symbol: nil,
                 bassPitchClass: frame.bassPitchClass,
@@ -351,9 +395,11 @@ nonisolated enum ChromaAnalyzer {
 
         switch quality {
         case .major:
-            return energy(4) >= 0.25 && energy(7) >= 0.18
+            // Allow soft or omitted 5ths (common after 3rd-harmonic subtraction, shell voicings, or room EQ)
+            // while still requiring a clear major 3rd.
+            return energy(4) >= 0.16 && (energy(7) >= 0.08 || (peak[root.rawValue] >= 0.35 && energy(4) >= 0.24))
         case .minor:
-            return energy(3) >= 0.25 && energy(7) >= 0.18
+            return energy(3) >= 0.16 && (energy(7) >= 0.08 || (peak[root.rawValue] >= 0.35 && energy(3) >= 0.24))
         case .diminished:
             return energy(3) >= 0.28 && energy(6) >= 0.28 && energy(7) < 0.25
         case .augmented:

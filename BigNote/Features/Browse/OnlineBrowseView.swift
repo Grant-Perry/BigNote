@@ -446,6 +446,7 @@ struct OnlineBrowseView: View {
     // MARK: - Real Audio Capture & Analysis of Playing YouTube / SoundCloud Track
 
     private func startLiveOnlineCapture() async {
+        captureEngine.extendedVocabulary = extendedChords
         await captureEngine.start(allowMixingWithPlayback: true)
         if let err = captureEngine.errorMessage {
             showBanner(err)

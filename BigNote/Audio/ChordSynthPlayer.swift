@@ -61,8 +61,12 @@ final class ChordSynthPlayer {
         }
 
         do {
-            try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [.mixWithOthers])
-            try AVAudioSession.sharedInstance().setActive(true)
+            // Preserve .playAndRecord while Live Mic is active so tapping a chord never kills recording.
+            let session = AVAudioSession.sharedInstance()
+            if session.category != .playAndRecord {
+                try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+            }
+            try session.setActive(true)
             if !engine.isRunning {
                 try engine.start()
             }

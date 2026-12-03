@@ -312,4 +312,110 @@ struct BigNoteTests {
         let nearestErr = analysis.beats.map { abs($0.timestamp - targetBeat) }.min() ?? 999
         #expect(nearestErr < 0.05, "Expected DP beat tracker to stay locked within 50ms at beat 50, got \(nearestErr)s")
     }
+
+    @Test func detectsQuietRoomChordDespiteDCOffsetAndSubBassRumble() {
+        // Quiet room-level C major (~ -52 dBFS, gain 0.0045) buried under a huge DC bias (+0.08)
+        // and 25 Hz handling/AC rumble (0.04) that previously pushed peakFloor above all musical notes.
+        let sr = 48_000.0
+        let count = 6144
+        var samples = synthesizePianoChord(midiNotes: [48, 60, 64, 67], sampleRate: sr, count: count)
+            .map { $0 * 0.005 }
+        for i in 0..<count {
+            let t = Double(i) / sr
+            samples[i] += 0.08 + Float(0.04 * sin(2.0 * .pi * 25.0 * t))
+        }
+
+        let frame = ChromaAnalyzer.analyzeFrame(samples: samples, sampleRate: sr, fftSize: 8192)
+        let estimate = ChromaAnalyzer.matchChord(frame: frame, extendedVocabulary: true)
+        #expect(estimate.symbol?.root == .c)
+        #expect(estimate.symbol?.quality == .major)
+    }
+
+    @Test func detectsChordUnderLoudMelodyAndSoftFifth() {
+        // Shell C major (C3 + E4, weak G4) while a loud A5 vocal/melody note sings on top.
+        let sr = 48_000.0
+        let count = 6144
+        var samples = Array(repeating: Float(0), count: count)
+        let notes: [(midi: Int, amp: Double)] = [
+            (48, 0.20), // C3 root
+            (64, 0.16), // E4 major 3rd
+            (67, 0.03), // very soft G4 5th
+            (81, 0.24)  // loud A5 melody note
+        ]
+        for (midi, amp) in notes {
+            let f = 440.0 * pow(2.0, Double(midi - 69) / 12.0)
+            for i in 0..<count {
+                let t = Double(i) / sr
+                samples[i] += Float(sin(2.0 * .pi * f * t) * amp)
+            }
+        }
+
+        let frame = ChromaAnalyzer.analyzeFrame(samples: samples, sampleRate: sr, fftSize: 8192)
+        let estimate = ChromaAnalyzer.matchChord(frame: frame, extendedVocabulary: true)
+        #expect(estimate.symbol != nil, "Expected a chord even with soft 5th and loud melody")
+        #expect(estimate.symbol?.root == .c || estimate.symbol?.root == .a)
+    }
+
+    @Test func rejectsBroadbandRoomNoiseWithoutHallucinatingChords() {
+        // Deterministic LCG white noise at moderate room level (~ -42 dBFS) must not emit fake chords.
+        var state: UInt64 = 0x1234_5678_9ABC_DEF0
+        var noise = Array(repeating: Float(0), count: 6144)
+        for i in 0..<noise.count {
+            state = state &* 6364136223846793005 &+ 1442695040888963407
+            let unit = Float(Int64(bitPattern: state) >> 33) / Float(1 << 30)
+            noise[i] = unit * 0.012
+        }
+
+        let frame = ChromaAnalyzer.analyzeFrame(samples: noise, sampleRate: 48_000, fftSize: 8192)
+        let estimate = ChromaAnalyzer.matchChord(frame: frame, extendedVocabulary: true)
+        #expect(estimate.symbol == nil, "Broadband noise should not hallucinate a chord")
+    }
+
+    @Test func liveMicProcessorDetectsFirstChordImmediatelyAndTracksProgression() {
+        let sr = 48_000.0
+        let processor = LiveMicDSPProcessor()
+        let chunkSize = 2048
+
+        let progression: [(expectedRoot: PitchClass, expectedQuality: ChordQuality, notes: [Int])] = [
+            (.c, .major, [48, 60, 64, 67]),
+            (.g, .major, [43, 55, 59, 62]),
+            (.a, .minor, [45, 57, 60, 64]),
+            (.f, .major, [41, 53, 57, 60])
+        ]
+
+        var firstDetectedChunk: Int?
+        var seenRoots: [PitchClass] = []
+
+        for (stepIdx, chord) in progression.enumerated() {
+            // 0.6s per chord at realistic moderate room level (scale 0.025 -> ~ -35 dBFS).
+            let totalSamples = Int(sr * 0.6)
+            let full = synthesizePianoChord(midiNotes: chord.notes, sampleRate: sr, count: totalSamples)
+                .map { $0 * 0.025 }
+
+            var offset = 0
+            var chunkIndex = 0
+            while offset < full.count {
+                let end = min(full.count, offset + chunkSize)
+                let slice = Array(full[offset..<end])
+                if let update = processor.process(samples: slice, sampleRate: sr, extendedVocabulary: true),
+                   let sym = update.estimate.symbol {
+                    if stepIdx == 0, firstDetectedChunk == nil, sym.root == .c {
+                        firstDetectedChunk = chunkIndex
+                    }
+                    if seenRoots.last != sym.root {
+                        seenRoots.append(sym.root)
+                    }
+                }
+                offset = end
+                chunkIndex += 1
+            }
+        }
+
+        // First chord must land within the first 3 tap chunks (~128ms) of hitting Listen.
+        #expect(firstDetectedChunk != nil && firstDetectedChunk! <= 3, "Expected fast first-chord detection, got chunk \(String(describing: firstDetectedChunk))")
+        #expect(seenRoots.contains(.c))
+        #expect(seenRoots.contains(.g))
+        #expect(seenRoots.contains(.a))
+        #expect(seenRoots.contains(.f))
+    }
 }

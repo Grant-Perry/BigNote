@@ -79,6 +79,7 @@ struct LiveMicView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbarColorScheme(.dark, for: .navigationBar)
             .onAppear {
+                micEngine.extendedVocabulary = extendedChords
                 let enabled = InstrumentPreferences.enabledInstruments(from: enabledInstrumentsRaw)
                 if let pref = InstrumentType(rawValue: defaultInstrumentRaw), enabled.contains(pref) {
                     selectedInstrument = pref
@@ -87,6 +88,9 @@ struct LiveMicView: View {
                     selectedInstrument = first
                     selectedTuning = first.defaultTuning
                 }
+            }
+            .onChange(of: extendedChords) { _, newValue in
+                micEngine.extendedVocabulary = newValue
             }
             .onDisappear {
                 micEngine.stop()
@@ -409,6 +413,20 @@ struct LiveMicView: View {
                 }
                 .frame(width: 72, height: 52)
                 .shadedGlass(cornerRadius: 14, isFocused: micEngine.isListening, accent: .bigNoteGold)
+
+                if micEngine.isListening {
+                    HStack(spacing: 2.5) {
+                        ForEach(0..<8, id: \.self) { idx in
+                            let threshold = Float(idx + 1) / 8.5
+                            let lit = micEngine.inputLevel >= threshold
+                            RoundedRectangle(cornerRadius: 1.5)
+                                .fill(lit ? (idx >= 6 ? Color.bigNoteGold : Color.bigNoteMint) : Color.white.opacity(0.16))
+                                .frame(width: 4, height: CGFloat(5.0 + Double(idx) * 1.1))
+                        }
+                    }
+                    .frame(width: 72, alignment: .center)
+                    .accessibilityLabel("Microphone input level")
+                }
             }
         }
         .glassCard(accent: activeAccent, cornerRadius: 22, padding: 14)
