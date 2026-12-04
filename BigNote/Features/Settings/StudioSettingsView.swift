@@ -41,11 +41,8 @@ struct StudioSettingsView: View {
 
     var body: some View {
         NavigationStack {
-            ZStack {
-                BigNoteSceneBackground(accent: .bigNoteViolet, secondaryAccent: .bigNoteCyan)
-
-                ScrollView {
-                    VStack(spacing: 16) {
+            ScrollView {
+                VStack(spacing: 16) {
                         // Sticky Voicings & Fingering Instrument Toggles Card.
                         VStack(alignment: .leading, spacing: 14) {
                             HStack {
@@ -366,12 +363,17 @@ struct StudioSettingsView: View {
                             }
                         }
                         .glassCard(accent: .bigNoteCyan, cornerRadius: 24, padding: 18)
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.top, 8)
-                    .padding(.bottom, 72)
                 }
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .padding(.bottom, 16)
             }
+            // Background rather than a ZStack sibling so the full-bleed scene
+            // does not inflate past the safe area and strip bottom footer insets.
+            .background {
+                BigNoteSceneBackground(accent: .bigNoteViolet, secondaryAccent: .bigNoteCyan)
+            }
+            .bigNoteAppFooter()
             .navigationTitle("Studio")
             .navigationBarTitleDisplayMode(.inline)
             .toolbarColorScheme(.dark, for: .navigationBar)

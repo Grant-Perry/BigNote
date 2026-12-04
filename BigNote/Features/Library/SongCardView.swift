@@ -12,6 +12,7 @@ struct SongCardView: View {
     var onOpen: () -> Void
     var onToggleSelect: () -> Void
     var onToggleFavorite: () -> Void
+    var onRename: () -> Void
     var onDelete: () -> Void
 
     private var accent: Color {
@@ -50,6 +51,10 @@ struct SongCardView: View {
             Button(song.isFavorite ? "Unfavorite" : "Favorite", systemImage: song.isFavorite ? "heart.slash" : "heart") {
                 onToggleFavorite()
             }
+            Button("Rename", systemImage: "pencil") {
+                onRename()
+            }
+            Divider()
             Button("Remove Recording", systemImage: "trash", role: .destructive) {
                 onDelete()
             }
@@ -194,6 +199,10 @@ struct SongCardView: View {
                         ) {
                             onToggleFavorite()
                         }
+                        Button("Rename", systemImage: "pencil") {
+                            onRename()
+                        }
+                        Divider()
                         Button("Remove Recording", systemImage: "trash", role: .destructive) {
                             onDelete()
                         }

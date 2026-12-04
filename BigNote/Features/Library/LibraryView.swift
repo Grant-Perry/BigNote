@@ -43,6 +43,8 @@ struct LibraryView: View {
     @State private var analysisProgress: Double = 0
     @State private var analysisStage = ""
     @State private var alertMessage: String?
+    @State private var songPendingRename: Song?
+    @State private var renameDraftTitle = ""
 
     private let analyzer = AudioFileAnalyzer()
 
@@ -102,50 +104,52 @@ struct LibraryView: View {
         NavigationStack {
             GeometryReader { geo in
                 let isLandscape = geo.size.width > geo.size.height
-                ZStack {
-                    BigNoteSceneBackground(accent: .bigNoteCyan, secondaryAccent: .bigNoteViolet)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        // Clear Getting-Started Action Card.
+                        QuickActionsCluster(
+                            isLandscape: isLandscape,
+                            onImportFiles: { showFileImporter = true },
+                            onOpenLiveMic: { onSwitchTab(.liveMic) },
+                            onOpenBrowse: { onSwitchTab(.browse) },
+                            onOpenAppleMusic: { showAppleMusicPicker = true }
+                        )
 
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 16) {
-                            // Clear Getting-Started Action Card.
-                            QuickActionsCluster(
-                                isLandscape: isLandscape,
-                                onImportFiles: { showFileImporter = true },
-                                onOpenLiveMic: { onSwitchTab(.liveMic) },
-                                onOpenBrowse: { onSwitchTab(.browse) },
-                                onOpenAppleMusic: { showAppleMusicPicker = true }
-                            )
-
-                            // Active File Analysis Progress Card.
-                            if isAnalyzing {
-                                VStack(alignment: .leading, spacing: 10) {
-                                    HStack {
-                                        ProgressView()
-                                            .tint(.bigNoteGold)
-                                        Text(analysisStage)
-                                            .font(.subheadline.weight(.bold))
-                                            .foregroundStyle(.white)
-                                        Spacer()
-                                        Text("\(Int((analysisProgress * 100).rounded()))%")
-                                            .font(.caption.monospacedDigit().weight(.heavy))
-                                            .foregroundStyle(Color.bigNoteGold)
-                                    }
-                                    ProgressView(value: analysisProgress)
+                        // Active File Analysis Progress Card.
+                        if isAnalyzing {
+                            VStack(alignment: .leading, spacing: 10) {
+                                HStack {
+                                    ProgressView()
                                         .tint(.bigNoteGold)
+                                    Text(analysisStage)
+                                        .font(.subheadline.weight(.bold))
+                                        .foregroundStyle(.white)
+                                    Spacer()
+                                    Text("\(Int((analysisProgress * 100).rounded()))%")
+                                        .font(.caption.monospacedDigit().weight(.heavy))
+                                        .foregroundStyle(Color.bigNoteGold)
                                 }
-                                .glassCard(accent: .bigNoteGold, cornerRadius: 20, padding: 16)
-                                .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                                ProgressView(value: analysisProgress)
+                                    .tint(.bigNoteGold)
                             }
-
-                            // Collapsible & Manageable Recordings Card.
-                            recordingsCard(availableWidth: geo.size.width)
+                            .glassCard(accent: .bigNoteGold, cornerRadius: 20, padding: 16)
+                            .transition(.opacity.combined(with: .scale(scale: 0.96)))
                         }
-                        .padding(.horizontal, 16)
-                        .padding(.top, 8)
-                        .padding(.bottom, 32)
+
+                        // Collapsible & Manageable Recordings Card.
+                        recordingsCard(availableWidth: geo.size.width)
                     }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 8)
+                    .padding(.bottom, 16)
                 }
             }
+            // Background rather than a ZStack sibling so the full-bleed scene
+            // does not inflate past the safe area and strip bottom footer insets.
+            .background {
+                BigNoteSceneBackground(accent: .bigNoteCyan, secondaryAccent: .bigNoteViolet)
+            }
+            .bigNoteAppFooter()
             .navigationTitle("BigNote")
             .navigationBarTitleDisplayMode(.large)
             .toolbarColorScheme(.dark, for: .navigationBar)
@@ -247,6 +251,22 @@ struct LibraryView: View {
                     await DemoTrackManager.seedDemosIfEmpty(in: modelContext, existingSongs: songs)
                 }
             }
+        }
+        .alert("Rename Recording", isPresented: Binding(
+            get: { songPendingRename != nil },
+            set: { if !$0 { songPendingRename = nil } }
+        )) {
+            TextField("Recording name", text: $renameDraftTitle)
+                .textInputAutocapitalization(.words)
+            Button("Cancel", role: .cancel) {
+                songPendingRename = nil
+            }
+            Button("Save") {
+                commitRename()
+            }
+            .disabled(renameDraftTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        } message: {
+            Text("Enter a new name for this recording.")
         }
     }
 
@@ -524,6 +544,10 @@ struct LibraryView: View {
                                     song.isFavorite.toggle()
                                     try? modelContext.save()
                                 },
+                                onRename: {
+                                    renameDraftTitle = song.title
+                                    songPendingRename = song
+                                },
                                 onDelete: {
                                     withAnimation(.snappy(duration: 0.22)) {
                                         deleteSong(song)
@@ -799,12 +823,24 @@ struct LibraryView: View {
         }
     }
 
-    // MARK: - Deletion
+    // MARK: - Rename & Deletion
+
+    private func commitRename() {
+        guard let song = songPendingRename else { return }
+        let trimmed = renameDraftTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        songPendingRename = nil
+        guard !trimmed.isEmpty, trimmed != song.title else { return }
+        song.title = trimmed
+        try? modelContext.save()
+    }
 
     private func deleteSong(_ song: Song) {
         let wasDemo = song.sourceType == .studioDemo
         if selectedSong?.id == song.id {
             selectedSong = nil
+        }
+        if songPendingRename?.id == song.id {
+            songPendingRename = nil
         }
         selectedSongIDs.remove(song.id)
         DemoTrackManager.deleteSong(song, in: modelContext)
@@ -820,6 +856,9 @@ struct LibraryView: View {
         let removedAnyDemo = targets.contains { $0.sourceType == .studioDemo }
         if let current = selectedSong, targets.contains(where: { $0.id == current.id }) {
             selectedSong = nil
+        }
+        if let renaming = songPendingRename, targets.contains(where: { $0.id == renaming.id }) {
+            songPendingRename = nil
         }
         selectedSongIDs.removeAll()
         DemoTrackManager.deleteSongs(targets, in: modelContext)
